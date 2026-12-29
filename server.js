@@ -42130,21 +42130,30 @@ async function setupBot() {
     db.prepare(`INSERT INTO settings (key, value) VALUES ('bot_username', ?)
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(me.username);
     console.log("[bot] Logged in as @" + me.username);
-    if (cfg.PUBLIC_URL) {
+  } catch (e) {
+    console.error("[bot] getMe/db failed:", e.message);
+  }
+  if (cfg.PUBLIC_URL) {
+    try {
       await bot.telegram.setWebhook(cfg.PUBLIC_URL + "/webhook");
-      app.use(bot.webhookCallback("/webhook"));
       console.log("[bot] Webhook set: " + cfg.PUBLIC_URL + "/webhook");
-    } else {
-      bot.launch();
-      console.log("[bot] Polling started (no PUBLIC_URL).");
+    } catch (e) {
+      console.error("[bot] setWebhook FAILED:", e.message, "| PUBLIC_URL =", JSON.stringify(cfg.PUBLIC_URL));
     }
-    if (cfg.PUBLIC_URL) {
+    try {
       await bot.telegram.setChatMenuButton({
         menu_button: { type: "web_app", text: "\u{1F3AE} Play", web_app: { url: cfg.PUBLIC_URL } }
       });
+    } catch (e) {
+      console.error("[bot] setChatMenuButton failed:", e.message);
     }
-  } catch (e) {
-    console.error("[bot] setup failed:", e.message);
+  } else {
+    try {
+      Promise.resolve(bot.launch()).catch((e) => console.error("[bot] polling failed:", e.message));
+      console.log("[bot] Polling started (no PUBLIC_URL).");
+    } catch (e) {
+      console.error("[bot] polling launch failed:", e.message);
+    }
   }
 }
 async function main() {
@@ -42152,6 +42161,16 @@ async function main() {
   await backupSvc.restoreFromBackup(dbFile);
   db = require_database();
   ({ bot } = require_bot());
+  if (bot) {
+    app.get("/webhook", (req, res) => res.json({
+      ok: true,
+      webhook: "alive",
+      bot: true,
+      publicUrlSet: !!cfg.PUBLIC_URL,
+      time: Date.now()
+    }));
+    app.use(bot.webhookCallback("/webhook"));
+  }
   const apiRouter = require_api();
   const adminRouter = require_admin();
   const weekly = require_weekly();
