@@ -24864,14 +24864,1117 @@ var require_config = __commonJS({
       GIGAPUB_PROJECT_ID: process.env.GIGAPUB_PROJECT_ID || "",
       ADSGRAM_BLOCK_ID: process.env.ADSGRAM_BLOCK_ID || "",
       AD_PROVIDERS: process.env.AD_PROVIDERS || "",
-      AD_REWARD_TOKENS: Number(process.env.AD_REWARD_TOKENS || 5),
-      AD_REWARD_MAX_PER_DAY: Number(process.env.AD_REWARD_MAX_PER_DAY || 10),
-      AD_REWARD_COOLDOWN_SEC: Number(process.env.AD_REWARD_COOLDOWN_SEC || 60),
-      AD_INTERSTITIAL_EVERY_PLAYS: Number(process.env.AD_INTERSTITIAL_EVERY_PLAYS || 3),
+      AD_REWARD_TOKENS: Number(process.env.AD_REWARD_TOKENS || 10),
+      AD_REWARD_MAX_PER_DAY: Number(process.env.AD_REWARD_MAX_PER_DAY || 20),
+      AD_REWARD_COOLDOWN_SEC: Number(process.env.AD_REWARD_COOLDOWN_SEC || 30),
+      AD_INTERSTITIAL_EVERY_PLAYS: Number(process.env.AD_INTERSTITIAL_EVERY_PLAYS || 2),
+      // Income boost: "Double tokens" bonus per game result is capped at this many tokens.
+      AD_DOUBLE_MAX_TOKENS: Number(process.env.AD_DOUBLE_MAX_TOKENS || 30),
+      // Income boost: daily ad task - EVERY AD_TASK_GOAL rewarded ads watched today earns
+      // another AD_TASK_BONUS_TOKENS claim (milestones at 3, 6, 9, ... ads). Visible to ALL players.
+      AD_TASK_GOAL: Number(process.env.AD_TASK_GOAL || 3),
+      AD_TASK_BONUS_TOKENS: Number(process.env.AD_TASK_BONUS_TOKENS || 20),
       // If set, Monetag rewards are credited ONLY via server postback (secure mode).
       MONETAG_POSTBACK_SECRET: process.env.MONETAG_POSTBACK_SECRET || "",
-      DB_PATH: process.env.DB_PATH || "./data/game.db"
+      DB_PATH: process.env.DB_PATH || "./data/game.db",
+      // ---- Database backup to S3-compatible storage (Cloudflare R2 etc.) ----
+      // Render FREE filesystem is ephemeral: without this, every restart/redeploy
+      // wipes the SQLite DB (all users/tokens/ranks gone). Set the S3_* vars and
+      // the server auto-restores on boot + backs up changes every ~20s.
+      // S3_BACKUP_ENABLED=false explicitly disables it. S3_ENDPOINT overrides the
+      // R2 default https://<S3_ACCOUNT_ID>.r2.cloudflarestorage.com (also works for
+      // Supabase Storage / Backblaze B2 / MinIO with their S3 endpoint + region).
+      S3_BACKUP_ENABLED: process.env.S3_BACKUP_ENABLED !== "false",
+      S3_ENDPOINT: (process.env.S3_ENDPOINT || "").replace(/\/$/, ""),
+      S3_ACCOUNT_ID: process.env.S3_ACCOUNT_ID || "",
+      S3_REGION: process.env.S3_REGION || "auto",
+      S3_BUCKET: process.env.S3_BUCKET || "",
+      S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID || "",
+      S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY || "",
+      S3_KEY: process.env.S3_KEY || "game-hub/game.db"
     };
+  }
+});
+
+// services/backup.js
+var require_backup = __commonJS({
+  "services/backup.js"(exports2, module2) {
+    var fs = require("fs");
+    var path2 = require("path");
+    var crypto4 = require("crypto");
+    var cfg2 = require_config();
+    var lastHash = null;
+    var backupInFlight = false;
+    var lastBackupAt = null;
+    var lastRestoredAt = null;
+    function getStatus() {
+      return { configured: isConfigured(), lastBackupAt, lastRestoredAt };
+    }
+    function endpointBase() {
+      if (cfg2.S3_ENDPOINT) return cfg2.S3_ENDPOINT.replace(/\/$/, "");
+      if (cfg2.S3_ACCOUNT_ID) return `https://${cfg2.S3_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+      return "";
+    }
+    function isConfigured() {
+      return cfg2.S3_BACKUP_ENABLED && !!cfg2.S3_BUCKET && !!cfg2.S3_ACCESS_KEY_ID && !!cfg2.S3_SECRET_ACCESS_KEY && !!endpointBase();
+    }
+    var sha256hex = (data) => crypto4.createHash("sha256").update(data).digest("hex");
+    var hmac = (key, data) => crypto4.createHmac("sha256", key).update(data).digest();
+    function objectUrl(key = cfg2.S3_KEY) {
+      const base = endpointBase().replace(/\/$/, "");
+      const keyPath = [cfg2.S3_BUCKET, ...key.split("/")].map(encodeURIComponent).join("/");
+      return new URL(`${base}/${keyPath}`);
+    }
+    async function uploadBootSnapshot(buf) {
+      try {
+        const d = /* @__PURE__ */ new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}`;
+        const url = objectUrl(`snapshots/boot-${stamp}.db`);
+        const hash = sha256hex(buf);
+        const res = await fetch(url, {
+          method: "PUT",
+          headers: { ...signHeaders("PUT", url, hash), "content-type": "application/octet-stream", "content-length": String(buf.length) },
+          body: buf
+        });
+        if (res.ok) console.log(`[backup] Pre-update snapshot saved (snapshots/boot-${stamp}.db).`);
+        else console.error(`[backup] Snapshot upload failed: HTTP ${res.status}`);
+      } catch (e) {
+        console.error("[backup] Snapshot error:", e.message);
+      }
+    }
+    function signHeaders(method, url, payloadHash) {
+      const now = /* @__PURE__ */ new Date();
+      const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+      const dateStamp = amzDate.slice(0, 8);
+      const region = cfg2.S3_REGION || "auto";
+      const canonicalUri = url.pathname.split("/").map(encodeURIComponent).join("/");
+      const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+      const canonicalHeaders = `host:${url.host}
+x-amz-content-sha256:${payloadHash}
+x-amz-date:${amzDate}
+`;
+      const canonicalRequest = [method, canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
+      const scope = `${dateStamp}/${region}/s3/aws4_request`;
+      const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256hex(canonicalRequest)].join("\n");
+      const kDate = hmac("AWS4" + cfg2.S3_SECRET_ACCESS_KEY, dateStamp);
+      const kRegion = hmac(kDate, region);
+      const kService = hmac(kRegion, "s3");
+      const kSigning = hmac(kService, "aws4_request");
+      const signature = crypto4.createHmac("sha256", kSigning).update(stringToSign).digest("hex");
+      return {
+        host: url.host,
+        "x-amz-content-sha256": payloadHash,
+        "x-amz-date": amzDate,
+        Authorization: `AWS4-HMAC-SHA256 Credential=${cfg2.S3_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
+      };
+    }
+    var isSqliteFile = (buf) => buf.length > 100 && buf.subarray(0, 16).toString("utf8") === "SQLite format 3\0";
+    async function restoreFromBackup(dbFile) {
+      if (!isConfigured()) {
+        console.log("[backup] \u26A0\uFE0F S3 backup NOT configured - database is LOCAL ONLY. Render free restart/redeploy will WIPE all users/tokens! Set S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_ACCOUNT_ID (or S3_ENDPOINT) in env.");
+        return false;
+      }
+      try {
+        if (fs.existsSync(dbFile) && fs.statSync(dbFile).size > 0) {
+          console.log("[backup] Local database exists - keeping it.");
+          try {
+            const localBuf = fs.readFileSync(dbFile);
+            if (isSqliteFile(localBuf)) await uploadBootSnapshot(localBuf);
+          } catch {
+          }
+          return false;
+        }
+        const url = objectUrl();
+        const res = await fetch(url, { method: "GET", headers: signHeaders("GET", url, sha256hex("")) });
+        if (res.status === 404) {
+          console.log("[backup] No backup in bucket yet (first run) - starting fresh.");
+          return false;
+        }
+        if (!res.ok) {
+          console.error(`[backup] Restore failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+          return false;
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!isSqliteFile(buf)) {
+          console.error("[backup] Downloaded object is not a SQLite database - ignoring.");
+          return false;
+        }
+        fs.mkdirSync(path2.dirname(dbFile), { recursive: true });
+        const tmp = dbFile + ".restore";
+        fs.writeFileSync(tmp, buf);
+        fs.renameSync(tmp, dbFile);
+        for (const suffix of ["-wal", "-shm"]) {
+          try {
+            fs.unlinkSync(dbFile + suffix);
+          } catch {
+          }
+        }
+        lastHash = sha256hex(buf);
+        lastRestoredAt = (/* @__PURE__ */ new Date()).toISOString();
+        console.log(`[backup] \u2705 Database restored from bucket (${buf.length} bytes) - users/tokens safe.`);
+        await uploadBootSnapshot(buf);
+        return true;
+      } catch (e) {
+        console.error("[backup] Restore error:", e.message);
+        return false;
+      }
+    }
+    async function backupNow(dbFile, db2) {
+      if (!isConfigured() || backupInFlight) return false;
+      backupInFlight = true;
+      try {
+        if (db2) {
+          try {
+            db2.pragma("wal_checkpoint(TRUNCATE)");
+          } catch {
+          }
+        }
+        if (!fs.existsSync(dbFile)) return false;
+        const buf = fs.readFileSync(dbFile);
+        if (!isSqliteFile(buf)) return false;
+        const hash = sha256hex(buf);
+        if (hash === lastHash) return false;
+        const url = objectUrl();
+        const res = await fetch(url, {
+          method: "PUT",
+          headers: { ...signHeaders("PUT", url, hash), "content-type": "application/octet-stream", "content-length": String(buf.length) },
+          body: buf
+        });
+        if (!res.ok) {
+          console.error(`[backup] Upload failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+          return false;
+        }
+        lastHash = hash;
+        lastBackupAt = (/* @__PURE__ */ new Date()).toISOString();
+        console.log(`[backup] \u2705 Database backed up (${buf.length} bytes).`);
+        return true;
+      } catch (e) {
+        console.error("[backup] Backup error:", e.message);
+        return false;
+      } finally {
+        backupInFlight = false;
+      }
+    }
+    function startBackupLoop(dbFile, db2, intervalMs = 2e4) {
+      if (!isConfigured()) return null;
+      const run = () => {
+        backupNow(dbFile, db2).catch(() => {
+        });
+      };
+      const timer = setInterval(run, intervalMs);
+      if (timer.unref) timer.unref();
+      setTimeout(run, 2e3);
+      console.log("[backup] Automatic database backup ON (every 20s when changed).");
+      return timer;
+    }
+    module2.exports = { isConfigured, restoreFromBackup, backupNow, startBackupLoop, getStatus };
+  }
+});
+
+// embedded-assets.js
+var require_embedded_assets = __commonJS({
+  "embedded-assets.js"(exports2, module2) {
+    module2.exports = { "/": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div class="bg-orbs"><span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span></div>\n  <div id="loader" class="loader"><div class="loader-ico">\u{1F3AE}</div>Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand"><span class="brand-ico">\u{1F3AE}</span> Game <span class="brand-hub">Hub</span></div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">\u{1FA99} Tokens</span></div>\n      <div class="stat"><span class="stat-val weekly" id="weeklyTokens">0</span><span class="stat-lbl">\u{1F381} This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <div class="hero">\n        <div class="hero-trophy">\u{1F3C6}</div>\n        <div>\n          <div class="hero-title">Khelo \u2022 Jeeto \u2022 Badho</div>\n          <div class="hero-sub">Roz khelo, tokens kamao aur Top 10 me aake <b>\u20B9<span id="heroPrizeAmt">500</span> cash</b> jeeto!</div>\n        </div>\n      </div>\n\n      <div class="quick-row">\n        <button class="quick-tile" id="quickBonus"><span class="quick-ico">\u{1F381}</span><span class="quick-lbl">Daily Bonus</span></button>\n        <button class="quick-tile" id="quickAd" data-watch-ad><span class="quick-ico">\u{1F4FA}</span><span class="quick-lbl">Ad Task</span></button>\n        <button class="quick-tile" id="quickInvite"><span class="quick-ico">\u{1F465}</span><span class="quick-lbl">Invite</span></button>\n        <button class="quick-tile" id="quickBoard"><span class="quick-ico">\u{1F3C6}</span><span class="quick-lbl">Board</span></button>\n      </div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Daily Ad Task: aaj ke rewarded ads = bonus tokens (zyada ad views = zyada income) -->\n      <div id="adTaskCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Aaj Ka Ad Task</div>\n        <p class="ad-sub" id="adTaskText">Har 3 ads dekho = har baar bonus tokens pao! Sab players ke liye \u2014 Top 10 ho ya nahi!</p>\n        <div class="ad-task-bar"><div id="adTaskBarFill"></div></div>\n        <button class="btn" id="claimAdTaskBtn" data-claim-ad-task disabled>\u{1F381} Bonus Claim Karo</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="bannerGames" class="ad-slot hidden" data-placement="games_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play"><span class="nav-ico">\u{1F3AE}</span><span>Play</span></button>\n    <button class="nav-btn" data-screen="board"><span class="nav-ico">\u{1F3C6}</span><span>Board</span></button>\n    <button class="nav-btn" data-screen="profile"><span class="nav-ico">\u{1F464}</span><span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/index.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div class="bg-orbs"><span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span></div>\n  <div id="loader" class="loader"><div class="loader-ico">\u{1F3AE}</div>Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand"><span class="brand-ico">\u{1F3AE}</span> Game <span class="brand-hub">Hub</span></div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">\u{1FA99} Tokens</span></div>\n      <div class="stat"><span class="stat-val weekly" id="weeklyTokens">0</span><span class="stat-lbl">\u{1F381} This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <div class="hero">\n        <div class="hero-trophy">\u{1F3C6}</div>\n        <div>\n          <div class="hero-title">Khelo \u2022 Jeeto \u2022 Badho</div>\n          <div class="hero-sub">Roz khelo, tokens kamao aur Top 10 me aake <b>\u20B9<span id="heroPrizeAmt">500</span> cash</b> jeeto!</div>\n        </div>\n      </div>\n\n      <div class="quick-row">\n        <button class="quick-tile" id="quickBonus"><span class="quick-ico">\u{1F381}</span><span class="quick-lbl">Daily Bonus</span></button>\n        <button class="quick-tile" id="quickAd" data-watch-ad><span class="quick-ico">\u{1F4FA}</span><span class="quick-lbl">Ad Task</span></button>\n        <button class="quick-tile" id="quickInvite"><span class="quick-ico">\u{1F465}</span><span class="quick-lbl">Invite</span></button>\n        <button class="quick-tile" id="quickBoard"><span class="quick-ico">\u{1F3C6}</span><span class="quick-lbl">Board</span></button>\n      </div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Daily Ad Task: aaj ke rewarded ads = bonus tokens (zyada ad views = zyada income) -->\n      <div id="adTaskCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Aaj Ka Ad Task</div>\n        <p class="ad-sub" id="adTaskText">Har 3 ads dekho = har baar bonus tokens pao! Sab players ke liye \u2014 Top 10 ho ya nahi!</p>\n        <div class="ad-task-bar"><div id="adTaskBarFill"></div></div>\n        <button class="btn" id="claimAdTaskBtn" data-claim-ad-task disabled>\u{1F381} Bonus Claim Karo</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="bannerGames" class="ad-slot hidden" data-placement="games_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play"><span class="nav-ico">\u{1F3AE}</span><span>Play</span></button>\n    <button class="nav-btn" data-screen="board"><span class="nav-ico">\u{1F3C6}</span><span>Board</span></button>\n    <button class="nav-btn" data-screen="profile"><span class="nav-ico">\u{1F464}</span><span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/admin": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Game Hub \u2014 Admin</title>\n  <link rel="stylesheet" href="/css/styles.css" />\n  <style>\n    body { padding: 16px; }\n    .panel { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }\n    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n    .stat-box { background: rgba(255,255,255,.05); border-radius: 10px; padding: 12px; }\n    .stat-box b { font-size: 20px; color: var(--accent); display: block; }\n    .payout { border-bottom: 1px solid rgba(255,255,255,.08); padding: 10px 0; }\n    .row2 { display: flex; gap: 8px; }\n    .row2 .btn { margin-top: 0; }\n    h2 { margin: 0 0 10px; font-size: 16px; }\n    .muted { color: var(--hint); font-size: 13px; }\n    .login { max-width: 360px; margin: 60px auto; }\n    label.f { display: block; font-size: 13px; color: var(--hint); margin-top: 10px; }\n    select.txt { appearance: none; }\n    pre.hint {\n      background: rgba(255,255,255,.05); border-radius: 8px; padding: 10px;\n      font-size: 11px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;\n    }\n    .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }\n  </style>\n</head>\n<body>\n  <div id="login" class="login panel">\n    <h2>\u{1F510} Admin Login</h2>\n    <input class="txt" id="secret" type="password" placeholder="Admin password" />\n    <button class="btn" id="loginBtn">Login</button>\n    <p class="muted" id="loginErr"></p>\n  </div>\n\n  <div id="app" class="hidden">\n    <h2>\u{1F3AE} Game Hub Admin</h2>\n\n    <div class="panel">\n      <h2>Dashboard</h2>\n      <div class="stat-grid" id="stats"></div>\n      <button class="btn ghost" id="refresh">Refresh</button>\n    </div>\n\n    <div class="panel">\n      <h2>Weekly Prize Pool (Top 10)</h2>\n      <p class="muted" id="prizeSplitInfo">Pool auto Top 10 me split hota hai \u2014 #1 ko sabse zyada, #10 ko sabse kam. Jaise \u20B9500 pool = #1 \u20B9150, #2 \u20B9100, #3 \u20B965, #4 \u20B950, #5 \u20B935, #6 \u20B930, #7 \u20B925, #8 \u20B920, #9 \u20B915, #10 \u20B910.</p>\n      <div class="row2">\n        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />\n        <button class="btn" id="setPrize" style="width:auto">Set</button>\n      </div>\n      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>\n    </div>\n\n    <div class="panel">\n      <h2>\u{1F4B0} Ads Settings (Income)</h2>\n      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao\n      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>\n\n      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>\n\n      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>\n      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">\n      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).\n      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>\n\n      <label class="f">Monetag Zone ID (main zone, digits)</label>\n      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">\n      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>\n      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">\n      <label class="f">GigaPub Project ID</label>\n      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">\n      <label class="f">Adsgram Block ID (Reward block)</label>\n      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">\n\n      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>\n      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>\n\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Ad dekhne par bonus tokens</label>\n          <input class="txt" id="adRewardTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Roz max ads per user</label>\n          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Game result par "Double tokens" ad \u2014 max extra tokens</label>\n          <input class="txt" id="adDoubleMaxTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Daily Ad Task \u2014 har kitne ads par bonus (sab players ke liye)</label>\n          <input class="txt" id="adTaskGoal" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Daily Ad Task bonus tokens (har milestone par)</label>\n          <input class="txt" id="adTaskBonusTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Do ads ke beech wait (seconds)</label>\n          <input class="txt" id="adRewardCooldownSec" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Har kitne games ke baad beech wala ad</label>\n          <input class="txt" id="adInterstitialEvery" type="number" min="0">\n        </div>\n      </div>\n\n      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>\n      <p class="muted" id="adsMsg"></p>\n\n      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>\n      <pre class="hint" id="postbackUrl">\u2026</pre>\n      <p class="muted" id="postbackState"></p>\n\n      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>\n      <div class="stat-grid" id="adStats"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Pending Payouts</h2>\n      <div id="payouts"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Ban / Unban user</h2>\n      <div class="row2">\n        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />\n        <button class="btn" id="banBtn" style="width:auto">Ban</button>\n        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>\n      </div>\n    </div>\n\n    <div class="panel">\n      <h2>Broadcast</h2>\n      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>\n      <button class="btn" id="sendBroadcast">Send to all</button>\n      <p class="muted" id="broadcastRes"></p>\n    </div>\n  </div>\n\n  <script src="/js/admin.js"></script>\n</body>\n</html>\n', "/admin.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Game Hub \u2014 Admin</title>\n  <link rel="stylesheet" href="/css/styles.css" />\n  <style>\n    body { padding: 16px; }\n    .panel { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }\n    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n    .stat-box { background: rgba(255,255,255,.05); border-radius: 10px; padding: 12px; }\n    .stat-box b { font-size: 20px; color: var(--accent); display: block; }\n    .payout { border-bottom: 1px solid rgba(255,255,255,.08); padding: 10px 0; }\n    .row2 { display: flex; gap: 8px; }\n    .row2 .btn { margin-top: 0; }\n    h2 { margin: 0 0 10px; font-size: 16px; }\n    .muted { color: var(--hint); font-size: 13px; }\n    .login { max-width: 360px; margin: 60px auto; }\n    label.f { display: block; font-size: 13px; color: var(--hint); margin-top: 10px; }\n    select.txt { appearance: none; }\n    pre.hint {\n      background: rgba(255,255,255,.05); border-radius: 8px; padding: 10px;\n      font-size: 11px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;\n    }\n    .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }\n  </style>\n</head>\n<body>\n  <div id="login" class="login panel">\n    <h2>\u{1F510} Admin Login</h2>\n    <input class="txt" id="secret" type="password" placeholder="Admin password" />\n    <button class="btn" id="loginBtn">Login</button>\n    <p class="muted" id="loginErr"></p>\n  </div>\n\n  <div id="app" class="hidden">\n    <h2>\u{1F3AE} Game Hub Admin</h2>\n\n    <div class="panel">\n      <h2>Dashboard</h2>\n      <div class="stat-grid" id="stats"></div>\n      <button class="btn ghost" id="refresh">Refresh</button>\n    </div>\n\n    <div class="panel">\n      <h2>Weekly Prize Pool (Top 10)</h2>\n      <p class="muted" id="prizeSplitInfo">Pool auto Top 10 me split hota hai \u2014 #1 ko sabse zyada, #10 ko sabse kam. Jaise \u20B9500 pool = #1 \u20B9150, #2 \u20B9100, #3 \u20B965, #4 \u20B950, #5 \u20B935, #6 \u20B930, #7 \u20B925, #8 \u20B920, #9 \u20B915, #10 \u20B910.</p>\n      <div class="row2">\n        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />\n        <button class="btn" id="setPrize" style="width:auto">Set</button>\n      </div>\n      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>\n    </div>\n\n    <div class="panel">\n      <h2>\u{1F4B0} Ads Settings (Income)</h2>\n      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao\n      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>\n\n      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>\n\n      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>\n      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">\n      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).\n      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>\n\n      <label class="f">Monetag Zone ID (main zone, digits)</label>\n      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">\n      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>\n      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">\n      <label class="f">GigaPub Project ID</label>\n      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">\n      <label class="f">Adsgram Block ID (Reward block)</label>\n      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">\n\n      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>\n      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>\n\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Ad dekhne par bonus tokens</label>\n          <input class="txt" id="adRewardTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Roz max ads per user</label>\n          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Game result par "Double tokens" ad \u2014 max extra tokens</label>\n          <input class="txt" id="adDoubleMaxTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Daily Ad Task \u2014 har kitne ads par bonus (sab players ke liye)</label>\n          <input class="txt" id="adTaskGoal" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Daily Ad Task bonus tokens (har milestone par)</label>\n          <input class="txt" id="adTaskBonusTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Do ads ke beech wait (seconds)</label>\n          <input class="txt" id="adRewardCooldownSec" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Har kitne games ke baad beech wala ad</label>\n          <input class="txt" id="adInterstitialEvery" type="number" min="0">\n        </div>\n      </div>\n\n      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>\n      <p class="muted" id="adsMsg"></p>\n\n      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>\n      <pre class="hint" id="postbackUrl">\u2026</pre>\n      <p class="muted" id="postbackState"></p>\n\n      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>\n      <div class="stat-grid" id="adStats"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Pending Payouts</h2>\n      <div id="payouts"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Ban / Unban user</h2>\n      <div class="row2">\n        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />\n        <button class="btn" id="banBtn" style="width:auto">Ban</button>\n        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>\n      </div>\n    </div>\n\n    <div class="panel">\n      <h2>Broadcast</h2>\n      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>\n      <button class="btn" id="sendBroadcast">Send to all</button>\n      <p class="muted" id="broadcastRes"></p>\n    </div>\n  </div>\n\n  <script src="/js/admin.js"></script>\n</body>\n</html>\n', "/css/styles.css": '/* ============================================================\n   GAME HUB \u2014 Neon Arcade theme\n   Dark gaming look that stays the same in Telegram light/dark mode:\n   animated gradient orbs, glass cards, glow buttons, bouncing icons,\n   confetti, 3D memory cards, podium leaderboard. No external assets.\n   Placed at the end is a prefers-reduced-motion guard.\n   ============================================================ */\n:root {\n  --bg: #070812;\n  --card: rgba(255,255,255,.06);\n  --card-solid: #151830;\n  --text: #f5f6ff;\n  --hint: #9aa3c7;\n  --accent: #8b5cf6;\n  --accent2: #ec4899;\n  --gold: #fbbf24;\n  --ok: #22c55e;\n  --danger: #fb4d6d;\n  --accent-text: #ffffff;\n}\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\nbody {\n  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;\n  background:\n    radial-gradient(700px 400px at 15% -5%, rgba(124,58,237,.28), transparent 60%),\n    radial-gradient(600px 380px at 90% 12%, rgba(236,72,153,.18), transparent 60%),\n    radial-gradient(500px 500px at 50% 110%, rgba(37,99,235,.16), transparent 60%),\n    var(--bg);\n  color: var(--text); padding-bottom: 110px; min-height: 100vh;\n  overflow-x: hidden;\n}\n.hidden { display: none !important; }\n\n/* ---------- Animated background orbs ---------- */\n.bg-orbs { position: fixed; inset: 0; overflow: hidden; z-index: -1; pointer-events: none; }\n.orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; }\n.orb1 { width: 280px; height: 280px; background: #7c3aed; top: -80px; left: -60px; animation: orbFloat 11s ease-in-out infinite; }\n.orb2 { width: 240px; height: 240px; background: #db2777; top: 30%; right: -90px; animation: orbFloat 14s ease-in-out infinite reverse; }\n.orb3 { width: 200px; height: 200px; background: #2563eb; bottom: -70px; left: 25%; animation: orbFloat 17s ease-in-out infinite; }\n@keyframes orbFloat {\n  0%,100% { transform: translate(0,0) scale(1); }\n  50% { transform: translate(30px,40px) scale(1.15); }\n}\n\n/* ---------- Loader ---------- */\n.loader { padding: 70px 20px; text-align: center; color: var(--hint); font-size: 16px; }\n.loader-ico { font-size: 54px; margin-bottom: 12px; animation: loaderBounce 1s ease-in-out infinite; }\n@keyframes loaderBounce {\n  0%,100% { transform: translateY(0) rotate(-4deg); }\n  50% { transform: translateY(-16px) rotate(5deg); }\n}\n\n/* ---------- Header ---------- */\n.header {\n  display: flex; align-items: center; justify-content: space-between; gap: 10px;\n  padding: 12px 14px; position: sticky; top: 0; z-index: 10;\n  background: linear-gradient(120deg, rgba(10,13,30,.94), rgba(19,24,54,.88) 55%, rgba(10,13,30,.94));\n  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1.5px solid rgba(139,92,246,.45);\n  box-shadow: 0 10px 26px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12);\n}\n.brand { font-weight: 800; font-size: 19px; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; }\n.brand-ico {\n  width: 40px; height: 40px; border-radius: 12px; font-size: 22px; flex-shrink: 0;\n  display: inline-flex; align-items: center; justify-content: center;\n  background: linear-gradient(140deg, var(--accent), var(--accent2));\n  border: 1.5px solid rgba(255,255,255,.35);\n  box-shadow: 0 0 16px rgba(168,85,247,.65), inset 0 2px 5px rgba(255,255,255,.4), inset 0 -4px 8px rgba(0,0,0,.35);\n  animation: wiggle 2.6s ease-in-out infinite;\n}\n.brand-hub {\n  background: linear-gradient(90deg, #c084fc, #f472b6, #fbbf24);\n  -webkit-background-clip: text; background-clip: text; color: transparent;\n}\n@keyframes wiggle {\n  0%,100% { transform: rotate(0deg) scale(1); }\n  25% { transform: rotate(-8deg) scale(1.12); }\n  75% { transform: rotate(8deg) scale(1.12); }\n}\n.stats { display: flex; gap: 10px; }\n.stat {\n  text-align: center; border-radius: 16px; padding: 7px 12px; min-width: 74px;\n  background: linear-gradient(160deg, rgba(255,255,255,.13), rgba(255,255,255,.04));\n  border: 1.5px solid rgba(251,191,36,.4);\n  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 4px 14px rgba(0,0,0,.35);\n}\n.stat:last-child { border-color: rgba(168,85,247,.5); }\n.stat-val { display: block; font-weight: 800; font-size: 16px; color: var(--gold); }\n.stat-val.weekly { color: #38bdf8; }\n.stat-lbl { font-size: 10px; color: var(--hint); text-transform: uppercase; letter-spacing: .8px; }\n.coin-pop { animation: coinPop .5s ease; }\n@keyframes coinPop {\n  0% { transform: scale(1); }\n  40% { transform: scale(1.45) rotate(4deg); }\n  100% { transform: scale(1); }\n}\n\n/* ---------- Layout / screens ---------- */\n.main { padding: 16px 14px; max-width: 520px; margin: 0 auto; }\n.screen { animation: screenIn .35s cubic-bezier(.2,.9,.3,1.2); }\n@keyframes screenIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }\n\n/* ---------- Hero ---------- */\n.hero {\n  display: flex; align-items: center; gap: 14px; text-align: left;\n  padding: 18px 16px; margin-bottom: 12px;\n  clip-path: polygon(20px 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%, 0 20px);\n  background:\n    linear-gradient(120deg, rgba(251,191,36,.20), rgba(139,92,246,.30) 45%, rgba(236,72,153,.26));\n  background-size: 200% 200%; animation: gradientMove 7s ease infinite;\n  box-shadow: inset 0 0 0 1.5px rgba(251,191,36,.4), inset 0 1px 0 rgba(255,255,255,.18);\n}\n.hero-trophy { font-size: 52px; flex-shrink: 0; animation: trophyBounce 1.6s ease-in-out infinite; filter: drop-shadow(0 6px 14px rgba(251,191,36,.55)); }\n@keyframes gradientMove { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }\n.hero-title { font-size: 22px; font-weight: 900; letter-spacing: .2px; text-shadow: 0 2px 14px rgba(0,0,0,.45); }\n.hero-sub { color: #ffe9b8; font-size: 13px; margin-top: 5px; line-height: 1.45; }\n.hero-sub b { color: var(--gold); }\n\n/* ---------- Cards ---------- */\n.card {\n  background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04));\n  border: 1px solid rgba(255,255,255,.11); border-radius: 20px; padding: 18px; margin-bottom: 14px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);\n}\n\n/* ---------- Game cards ---------- */\n.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }\n.game-card {\n  --g1: #8b5cf6; --g2: #ec4899;\n  position: relative; overflow: hidden; cursor: pointer; text-align: center;\n  border-radius: 22px; padding: 20px 14px 16px;\n  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));\n  border: 1px solid rgba(255,255,255,.13);\n  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px), calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px);\n  box-shadow: 0 12px 28px rgba(0,0,0,.4), inset 0 0 0 1.5px color-mix(in srgb, var(--g1) 55%, transparent), inset 0 1px 0 rgba(255,255,255,.14);\n  animation: fadeUp .5s cubic-bezier(.2,.9,.3,1.15) both;\n  transition: transform .12s ease, box-shadow .12s ease;\n}\n.game-card::before {\n  content: ""; position: absolute; inset: 0 0 auto 0; height: 5px;\n  background: linear-gradient(90deg, var(--g1), var(--g2));\n}\n.game-card::after {\n  content: ""; position: absolute; top: -60%; left: -80%; width: 55%; height: 220%;\n  background: linear-gradient(100deg, transparent, rgba(255,255,255,.16), transparent);\n  transform: rotate(18deg); animation: sheen 3.4s ease-in-out infinite;\n}\n@keyframes sheen { 0%,72% { left: -80%; } 100% { left: 135%; } }\n.game-card:active { transform: scale(.95); box-shadow: 0 4px 14px rgba(0,0,0,.5); }\n.game-quiz { --g1: #8b5cf6; --g2: #6366f1; }\n.game-tap { --g1: #2563eb; --g2: #06b6d4; }\n.game-memory { --g1: #f59e0b; --g2: #fbbf24; }\n.game-ludo { --g1: #ec4899; --g2: #8b5cf6; }\n.game-carrom { --g1: #d97706; --g2: #38bdf8; }\n.game-penalty { --g1: #2563eb; --g2: #22c55e; }\n.game-card .ico { font-size: 44px; display: inline-block; animation: floaty 2.4s ease-in-out infinite; filter: drop-shadow(0 6px 10px rgba(0,0,0,.45)); }\n@keyframes floaty { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-7px) rotate(3deg); } }\n.game-card .name { font-weight: 800; font-size: 16px; margin-top: 8px; }\n.game-card .desc { font-size: 12px; color: var(--hint); margin-top: 4px; min-height: 30px; }\n.play-pill {\n  display: block; margin-top: 12px; padding: 10px 16px;\n  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%);\n  background: linear-gradient(90deg, var(--g1), var(--g2)); color: #fff;\n  font-size: 13px; font-weight: 900; letter-spacing: .6px;\n  box-shadow: 0 6px 18px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.35);\n  text-shadow: 0 1px 4px rgba(0,0,0,.4);\n}\n@keyframes fadeUp { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }\n\n/* ---------- Buttons ---------- */\n.btn {\n  position: relative; overflow: hidden;\n  display: inline-block; width: 100%; margin-top: 10px;\n  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;\n  border: none; border-radius: 16px; padding: 14px 18px; font-size: 15px; font-weight: 800;\n  cursor: pointer; box-shadow: 0 8px 22px rgba(139,92,246,.45);\n  transition: transform .1s ease, box-shadow .1s ease, opacity .15s;\n}\n.btn:active { transform: scale(.96); }\n.btn:disabled { opacity: .45; box-shadow: none; }\n.btn.ghost {\n  background: rgba(255,255,255,.06); border: 1.5px solid var(--accent); color: #c4b5fd;\n  box-shadow: none; backdrop-filter: blur(6px);\n}\n.btn-gold {\n  background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #3a2503;\n  box-shadow: 0 8px 24px rgba(251,191,36,.45); animation: pulseGlow 1.6s ease-in-out infinite;\n}\n@keyframes pulseGlow {\n  0%,100% { box-shadow: 0 8px 22px rgba(251,191,36,.35); transform: scale(1); }\n  50% { box-shadow: 0 8px 34px rgba(251,191,36,.65); transform: scale(1.025); }\n}\n.pulse-glow { animation: pulseGlow 1.6s ease-in-out infinite; }\n\n/* ---------- Tabs ---------- */\n.tabs {\n  display: flex; gap: 6px; padding: 5px; border-radius: 999px; margin-bottom: 14px;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);\n}\n.tab {\n  flex: 1; padding: 10px; border-radius: 999px; border: none; background: transparent;\n  color: var(--hint); font-weight: 700; font-size: 14px; cursor: pointer; transition: all .18s ease;\n}\n.tab.active {\n  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;\n  box-shadow: 0 4px 16px rgba(139,92,246,.5); transform: scale(1.03);\n}\n\n/* ---------- Leaderboard ---------- */\n.board .row {\n  display: flex; align-items: center; gap: 11px; padding: 12px 14px; margin-bottom: 9px;\n  background: linear-gradient(160deg, rgba(255,255,255,.08), rgba(255,255,255,.03));\n  border: 1px solid rgba(255,255,255,.1); border-radius: 18px;\n  animation: rowIn .45s cubic-bezier(.2,.9,.3,1.1) both;\n}\n@keyframes rowIn { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }\n.board .row.top1 {\n  background: linear-gradient(120deg, rgba(251,191,36,.30), rgba(245,158,11,.14));\n  border: 1.5px solid rgba(251,191,36,.7); box-shadow: 0 6px 24px rgba(251,191,36,.25);\n}\n.board .row.top2 {\n  background: linear-gradient(120deg, rgba(203,213,225,.26), rgba(148,163,184,.10));\n  border: 1.5px solid rgba(203,213,225,.55);\n}\n.board .row.top3 {\n  background: linear-gradient(120deg, rgba(217,119,6,.28), rgba(180,83,9,.12));\n  border: 1.5px solid rgba(226,164,110,.55);\n}\n.board .rk { width: 36px; font-weight: 900; color: var(--gold); text-align: center; font-size: 17px; flex-shrink: 0; }\n.board .row.top1 .rk { animation: trophyBounce 1.4s ease-in-out infinite; display: inline-block; }\n@keyframes trophyBounce { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.18); } }\n.avatar {\n  --av: 260;\n  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;\n  display: flex; align-items: center; justify-content: center;\n  font-weight: 900; font-size: 17px; color: #fff;\n  background: linear-gradient(135deg, hsl(var(--av),85%,58%), hsl(calc(var(--av) + 45),85%,44%));\n  border: 2px solid rgba(255,255,255,.35); box-shadow: 0 4px 12px rgba(0,0,0,.4);\n  text-transform: uppercase;\n}\n.board .nm { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.board .nm small { color: var(--hint); display: block; font-size: 12px; font-weight: 400; }\n.board .tk { font-weight: 800; color: var(--gold); white-space: nowrap; }\n.prize-banner {\n  background: linear-gradient(130deg, rgba(251,191,36,.22), rgba(236,72,153,.18), rgba(139,92,246,.22));\n  background-size: 200% 200%; animation: gradientMove 6s ease infinite;\n  border: 1.5px solid rgba(251,191,36,.55); border-radius: 20px; padding: 16px 12px;\n  margin-bottom: 14px; font-size: 13px; line-height: 1.65; text-align: center;\n  box-shadow: 0 8px 26px rgba(251,191,36,.16);\n}\n.prize-amt { color: var(--gold); font-weight: 900; font-size: 14px; white-space: nowrap; }\n\n.join {\n  border: 1.5px solid rgba(251,191,36,.65); text-align: center; font-weight: 700;\n  background: linear-gradient(130deg, rgba(251,191,36,.20), rgba(139,92,246,.16), rgba(255,255,255,.05));\n}\n.join a {\n  display: inline-block; margin-top: 8px; padding: 8px 20px; border-radius: 999px;\n  background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #3a2503;\n  font-weight: 900; text-decoration: none; box-shadow: 0 6px 18px rgba(251,191,36,.4);\n}\n\n/* ---------- Bottom nav (floating glass pill) ---------- */\n.nav {\n  position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));\n  display: flex; padding: 7px; border-radius: 24px; z-index: 10; max-width: 520px; margin: 0 auto;\n  background: linear-gradient(150deg, rgba(24,28,58,.92), rgba(10,12,28,.94));\n  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);\n  clip-path: polygon(22px 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%, 0 22px);\n  border: 1px solid rgba(255,255,255,.14); box-shadow: 0 14px 36px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.14);\n}\n.nav-btn {\n  flex: 1; background: transparent; border: none; color: var(--hint); padding: 8px 4px;\n  font-size: 12px; font-weight: 700; cursor: pointer; border-radius: 17px;\n  display: flex; flex-direction: column; align-items: center; gap: 2px; transition: all .18s ease;\n}\n.nav-btn .nav-ico { font-size: 21px; line-height: 1.2; }\n.nav-btn.active {\n  color: #fff; background: linear-gradient(90deg, var(--accent), var(--accent2));\n  box-shadow: 0 6px 18px rgba(139,92,246,.55);\n}\n.nav-btn.active .nav-ico { animation: navBounce .45s cubic-bezier(.2,.9,.3,1.4); }\n@keyframes navBounce { 0% { transform: scale(.6) translateY(4px); } 60% { transform: scale(1.3) translateY(-3px); } 100% { transform: scale(1); } }\n\n/* ---------- Toast ---------- */\n.toast {\n  position: fixed; bottom: 105px; left: 50%; transform: translateX(-50%);\n  background: rgba(21,24,48,.96); border: 1.5px solid var(--accent); color: var(--text);\n  padding: 13px 20px; border-radius: 999px; z-index: 30; font-weight: 700; font-size: 14px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 0 4px rgba(139,92,246,.15);\n  max-width: 90%; text-align: center; animation: toastIn .3s cubic-bezier(.2,.9,.3,1.3);\n}\n@keyframes toastIn { from { opacity: 0; transform: translate(-50%,16px) scale(.9); } to { opacity: 1; transform: translate(-50%,0) scale(1); } }\n\n/* ---------- Quiz ---------- */\n.q {\n  background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04));\n  border: 1px solid rgba(255,255,255,.12); border-radius: 20px; padding: 16px; margin-bottom: 12px;\n  animation: fadeUp .45s cubic-bezier(.2,.9,.3,1.1) both; box-shadow: 0 8px 22px rgba(0,0,0,.3);\n}\n.q .qt { font-weight: 800; font-size: 16px; margin-bottom: 12px; }\n.opt {\n  display: block; padding: 12px 14px; border-radius: 14px; margin-bottom: 9px; cursor: pointer;\n  background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.09);\n  font-weight: 600; transition: transform .1s ease, background .15s, border-color .15s;\n}\n.opt:active { transform: scale(.97); }\n.opt.sel {\n  border-color: var(--gold); color: #fff;\n  background: linear-gradient(90deg, rgba(139,92,246,.55), rgba(236,72,153,.45));\n  box-shadow: 0 4px 16px rgba(139,92,246,.45); animation: optPop .3s cubic-bezier(.2,.9,.3,1.4);\n}\n.opt.sel::after { content: " \u2713"; color: var(--gold); font-weight: 900; }\n@keyframes optPop { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }\n\n/* ---------- Tap Frenzy ---------- */\n.timer { text-align: center; font-size: 46px; font-weight: 900; color: var(--gold); text-shadow: 0 4px 18px rgba(251,191,36,.4); }\n.timer.danger { color: var(--danger); animation: dangerPulse .5s ease-in-out infinite; }\n@keyframes dangerPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.14); } }\n.timebar { height: 12px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; margin: 8px 10px 4px; border: 1px solid rgba(255,255,255,.1); }\n.timebar > div { height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #fbbf24); transition: width .08s linear; }\n.timebar > div.danger { background: linear-gradient(90deg, #f43f5e, #fb7185); }\n.tapcount { text-align: center; font-size: 26px; font-weight: 800; color: #38bdf8; margin-top: 6px; }\n.tapcount.bump { animation: countBump .22s ease; }\n@keyframes countBump { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }\n.tap-wrap { position: relative; width: 220px; height: 220px; margin: 26px auto; }\n.tap-btn {\n  position: absolute; inset: 6px; border-radius: 50%; border: none; cursor: pointer; z-index: 2;\n  background: radial-gradient(circle at 35% 30%, #f0abfc, #a855f7 45%, #ec4899 100%);\n  color: #fff; font-size: 26px; font-weight: 900; letter-spacing: 1px;\n  box-shadow: 0 16px 40px rgba(236,72,153,.5), inset 0 -8px 20px rgba(0,0,0,.25), inset 0 6px 14px rgba(255,255,255,.35);\n  transition: transform .07s ease; user-select: none; touch-action: manipulation;\n}\n.tap-btn::before {\n  content: ""; position: absolute; inset: -6px; border-radius: 50%;\n  border: 3px solid rgba(240,171,252,.65); animation: ringPulse 1.15s ease-out infinite;\n}\n.tap-btn::after {\n  content: ""; position: absolute; inset: -6px; border-radius: 50%;\n  border: 3px solid rgba(251,191,36,.5); animation: ringPulse 1.15s ease-out .57s infinite;\n}\n@keyframes ringPulse { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }\n.tap-btn:active { transform: scale(.92); }\n.tap-btn:disabled { opacity: .55; filter: grayscale(.5); }\n.tap-btn:disabled::before, .tap-btn:disabled::after { display: none; }\n.tap-ripple {\n  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; border-radius: 50%;\n  border: 3px solid rgba(250,204,21,.85); pointer-events: none; z-index: 1;\n  transform: translate(-50%,-50%); animation: rippleExpand .5s ease-out forwards;\n}\n@keyframes rippleExpand { from { width: 50px; height: 50px; opacity: 1; } to { width: 220px; height: 220px; opacity: 0; } }\n\n/* ---------- Memory (3D flip cards) ---------- */\n.mem-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; max-width: 360px; margin: 6px auto; }\n.mem-card { aspect-ratio: 1; perspective: 600px; cursor: pointer; user-select: none; animation: fadeUp .4s ease both; }\n.mem-inner { position: relative; width: 100%; height: 100%; transition: transform .45s cubic-bezier(.3,.7,.3,1.2); transform-style: preserve-3d; }\n.mem-card.flip .mem-inner { transform: rotateY(180deg); }\n.mem-face {\n  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;\n  border-radius: 14px; backface-visibility: hidden; -webkit-backface-visibility: hidden;\n  font-size: 27px; box-shadow: 0 6px 16px rgba(0,0,0,.35);\n}\n.mem-front {\n  background: linear-gradient(150deg, #06b6d4, #8b5cf6); color: rgba(255,255,255,.92);\n  border: 1.5px solid rgba(255,255,255,.3); animation: frontGlow 2.2s ease-in-out infinite;\n}\n@keyframes frontGlow { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }\n.mem-back {\n  background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.06));\n  border: 1.5px solid rgba(255,255,255,.22); transform: rotateY(180deg);\n}\n.mem-card.done { animation: matchPop .5s ease forwards; pointer-events: none; }\n@keyframes matchPop {\n  0% { transform: scale(1); opacity: 1; }\n  45% { transform: scale(1.18) rotate(3deg); opacity: 1; }\n  100% { transform: scale(.4) rotate(10deg); opacity: 0; }\n}\n.mem-hud {\n  text-align: center; font-weight: 800; font-size: 15px; color: #67e8f9;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);\n  border-radius: 999px; padding: 8px 14px; margin-bottom: 12px; animation: fadeUp .4s ease both;\n}\n\n/* ---------- Result + confetti ---------- */\n.result {\n  position: relative; overflow: hidden; text-align: center; margin-top: 12px;\n  background: linear-gradient(160deg, rgba(255,255,255,.11), rgba(255,255,255,.04));\n  border: 1.5px solid rgba(34,197,94,.45); border-radius: 24px; padding: 26px 18px 20px;\n  box-shadow: 0 14px 38px rgba(0,0,0,.45); animation: resultIn .45s cubic-bezier(.2,.9,.3,1.25) both;\n}\n@keyframes resultIn { from { opacity: 0; transform: scale(.85) translateY(18px); } to { opacity: 1; transform: scale(1) translateY(0); } }\n.result-ico { font-size: 52px; display: inline-block; animation: trophyBounce 1.3s ease-in-out infinite; filter: drop-shadow(0 8px 16px rgba(251,191,36,.45)); }\n.result .big { font-size: 34px; font-weight: 900; color: var(--gold); margin-top: 4px; text-shadow: 0 4px 18px rgba(251,191,36,.35); }\n.result .score-line { color: var(--hint); font-size: 14px; font-weight: 700; }\n.confetti-box { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }\n.confetti-piece {\n  position: absolute; top: 34%; width: 9px; height: 14px; border-radius: 3px; opacity: 0;\n  animation: confettiFall 1.35s ease-out forwards;\n}\n@keyframes confettiFall {\n  0% { opacity: 1; transform: translate(0,0) rotate(0deg) scale(1); }\n  100% { opacity: 0; transform: translate(var(--dx,0px), 230px) rotate(var(--rot,180deg)) scale(.7); }\n}\n.back { margin-top: 14px; }\ninput.txt {\n  width: 100%; padding: 13px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,.18);\n  background: rgba(255,255,255,.06); color: var(--text); margin-top: 8px; font-size: 13px;\n}\n\n/* ---------- Profile ---------- */\n.profile-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }\n.avatar-lg {\n  --av: 280;\n  width: 62px; height: 62px; border-radius: 50%; flex-shrink: 0;\n  display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 900; color: #fff;\n  background: linear-gradient(135deg, hsl(var(--av),85%,58%), hsl(calc(var(--av) + 45),85%,44%));\n  border: 2.5px solid rgba(255,255,255,.4); box-shadow: 0 8px 22px rgba(0,0,0,.45); text-transform: uppercase;\n}\n.profile-name { font-size: 19px; font-weight: 900; }\n.profile-uname { color: var(--hint); font-size: 13px; }\n.stat-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }\n.tile {\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.11); border-radius: 16px;\n  padding: 12px; text-align: center; animation: fadeUp .4s ease both;\n}\n.tile .tv { font-size: 20px; font-weight: 900; color: var(--gold); display: block; }\n.tile .tl { font-size: 11px; color: var(--hint); text-transform: uppercase; letter-spacing: .6px; }\n.chip {\n  display: inline-block; margin: 2px 2px 2px 0; padding: 4px 10px; border-radius: 999px;\n  background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.4);\n  color: var(--gold); font-size: 12px; font-weight: 800;\n}\n\n/* ---------- Ads ---------- */\n.ad-reward {\n  border: 1.5px solid rgba(139,92,246,.65); text-align: center; position: relative; overflow: hidden;\n  background: linear-gradient(150deg, rgba(139,92,246,.22), rgba(236,72,153,.14), rgba(255,255,255,.05));\n}\n.ad-reward::after {\n  content: ""; position: absolute; top: -60%; left: -80%; width: 50%; height: 220%;\n  background: linear-gradient(100deg, transparent, rgba(255,255,255,.13), transparent);\n  transform: rotate(18deg); animation: sheen 4.2s ease-in-out infinite;\n}\n.ad-title { font-weight: 900; font-size: 17px; margin-bottom: 6px; }\n.ad-sub { color: #cfd3ee; font-size: 13px; margin: 0; line-height: 1.5; position: relative; z-index: 1; }\n.ad-slot { margin: 14px 0; text-align: center; }\n.ad-label {\n  font-size: 10px; letter-spacing: 1.8px; color: var(--hint);\n  text-transform: uppercase; margin-bottom: 5px;\n}\n.ad-slot .ad-content { display: flex; justify-content: center; }\n.house-ad {\n  background: linear-gradient(150deg, rgba(255,255,255,.08), rgba(255,255,255,.03));\n  border: 1.5px dashed var(--accent); border-radius: 16px; padding: 16px; width: 100%;\n}\n.ad-task-bar { height: 12px; background: rgba(255,255,255,.09); border-radius: 999px; margin: 12px 0; overflow: hidden; border: 1px solid rgba(255,255,255,.12); }\n.ad-task-bar > div {\n  height: 100%; width: 0%; border-radius: 999px; transition: width .45s cubic-bezier(.2,.9,.3,1.1);\n  background: linear-gradient(90deg, #22c55e, #fbbf24, #ec4899);\n  background-size: 200% 100%; animation: taskShimmer 1.8s linear infinite;\n}\n@keyframes taskShimmer { from { background-position: 0% 0; } to { background-position: 200% 0; } }\n#claimAdTaskBtn:disabled { opacity: .5; }\n.result .btn { margin-top: 10px; }\n\n\n/* ---------- Quick action tiles (useful shortcuts, sab players ke liye) ---------- */\n.quick-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 14px; }\n.quick-tile {\n  border: 1.5px solid rgba(255,255,255,.13); border-radius: 16px; padding: 11px 4px 9px;\n  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));\n  color: var(--text); font: inherit; cursor: pointer; text-align: center;\n  transition: transform .1s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 6px 16px rgba(0,0,0,.3);\n}\n.quick-tile:active { transform: scale(.93); }\n.quick-tile .quick-ico { font-size: 23px; display: block; animation: floaty 2.6s ease-in-out infinite; }\n.quick-tile:nth-child(2) .quick-ico { animation-delay: .4s; }\n.quick-tile:nth-child(3) .quick-ico { animation-delay: .8s; }\n.quick-tile:nth-child(4) .quick-ico { animation-delay: 1.2s; }\n.quick-lbl { font-size: 10.5px; font-weight: 800; display: block; margin-top: 4px; }\n\n/* ---------- Ludo Sprint ---------- */\n.ludo-board {\n  position: relative; aspect-ratio: 1; max-width: 340px; margin: 12px auto;\n  border-radius: 18px; overflow: hidden;\n  background: linear-gradient(160deg, #161c3d, #0a0d20);\n  border: 1.5px solid rgba(255,255,255,.16);\n  box-shadow: inset 0 0 0 2px rgba(139,92,246,.25), 0 12px 30px rgba(0,0,0,.45);\n}\n.ludo-cells { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(6,1fr); grid-template-rows: repeat(6,1fr); }\n.ludo-cell {\n  border: 1px solid rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center;\n  font-size: 9px; color: var(--hint); font-weight: 800;\n}\n.ludo-cell.alt { background: rgba(255,255,255,.045); }\n.ludo-cell.start { background: rgba(34,197,94,.20); color: #86efac; }\n.ludo-cell.finish { background: rgba(251,191,36,.28); color: var(--gold); font-size: 15px; }\n.ludo-pawn {\n  position: absolute; width: 27px; height: 27px; border-radius: 50%; z-index: 3;\n  display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff;\n  border: 2px solid rgba(255,255,255,.8); box-shadow: 0 4px 12px rgba(0,0,0,.55);\n  transform: translate(-50%,-50%); transition: left .3s ease, top .3s ease;\n}\n.ludo-pawn.me { background: radial-gradient(circle at 35% 30%, #f0abfc, #d946ef 55%, #9333ea); }\n.ludo-pawn.cpu { background: radial-gradient(circle at 35% 30%, #7dd3fc, #2563eb 55%, #1d4ed8); }\n.ludo-hud { text-align: center; }\n.ludo-dice { font-size: 56px; display: inline-block; filter: drop-shadow(0 8px 16px rgba(0,0,0,.5)); }\n.ludo-dice.rolling { animation: diceShake .12s linear infinite; }\n@keyframes diceShake { 0% { transform: rotate(-10deg) scale(1.1); } 50% { transform: rotate(9deg) scale(.93); } 100% { transform: rotate(-6deg) scale(1.12); } }\n.ludo-msg { text-align: center; font-weight: 800; font-size: 15px; min-height: 22px; margin-top: 4px; }\n\n/* ---------- Carrom Board ---------- */\n.carrom-hud {\n  text-align: center; font-weight: 800; font-size: 14px; color: #fcd9a8;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.13);\n  border-radius: 999px; padding: 8px 14px; margin-bottom: 12px;\n}\n.carrom-board {\n  position: relative; aspect-ratio: 1; max-width: 350px; margin: 10px auto;\n  border-radius: 16px; overflow: hidden; touch-action: none; user-select: none;\n  background: radial-gradient(circle at 50% 50%, #3a2417 0%, #21150d 58%, #120b06 100%);\n  border: 4px solid #9a6530;\n  box-shadow: inset 0 0 40px rgba(0,0,0,.75), 0 14px 34px rgba(0,0,0,.5);\n}\n.carrom-board::before {\n  content: ""; position: absolute; inset: 9%; border: 2px solid rgba(251,191,36,.35); border-radius: 8px; pointer-events: none;\n}\n.carrom-pocket {\n  position: absolute; width: 11.5%; aspect-ratio: 1; border-radius: 50%; z-index: 1;\n  transform: translate(-50%,-50%);\n  background: radial-gradient(circle, #000 52%, #2c1c0e 78%, #c9974f 100%);\n  border: 2px solid #c9974f; box-shadow: inset 0 3px 8px rgba(0,0,0,.9);\n}\n.carrom-center {\n  position: absolute; left: 50%; top: 50%; width: 23%; aspect-ratio: 1; border-radius: 50%;\n  transform: translate(-50%,-50%); border: 2.5px solid rgba(251,191,36,.8);\n  background: radial-gradient(circle, rgba(251,191,36,.22), transparent 70%);\n  box-shadow: inset 0 0 14px rgba(251,191,36,.35);\n}\n.carrom-base {\n  position: absolute; left: 16%; right: 16%; top: 84%; height: 3px; border-radius: 99px;\n  background: rgba(251,191,36,.7); box-shadow: 0 0 8px rgba(251,191,36,.6);\n}\n.carrom-coin {\n  position: absolute; width: 7.6%; aspect-ratio: 1; border-radius: 50%; z-index: 2;\n  transform: translate(-50%,-50%);\n  box-shadow: 0 3px 8px rgba(0,0,0,.65), inset -2px -3px 6px rgba(0,0,0,.35), inset 2px 3px 5px rgba(255,255,255,.55);\n}\n.carrom-coin.white { background: radial-gradient(circle at 35% 30%, #fffdf4, #f3e3bb 58%, #cbb27e); border: 1.5px solid #a98d55; }\n.carrom-coin.black { background: radial-gradient(circle at 35% 30%, #6b7280, #23263a 60%, #0b0d18); border: 1.5px solid #4b5169; }\n.carrom-coin.queen { background: radial-gradient(circle at 35% 30%, #fecdd3, #f43f5e 58%, #9f1239); border: 1.5px solid #fbbf24; }\n.carrom-striker {\n  position: absolute; width: 9.5%; aspect-ratio: 1; border-radius: 50%; z-index: 4;\n  transform: translate(-50%,-50%); cursor: grab;\n  background: radial-gradient(circle at 35% 30%, #ffffff, #fbbf24 52%, #b45309);\n  border: 2px solid #fde68a;\n  box-shadow: 0 5px 14px rgba(0,0,0,.7), inset -2px -4px 8px rgba(0,0,0,.3), inset 2px 3px 6px rgba(255,255,255,.7);\n}\n.carrom-aim {\n  position: absolute; height: 5px; border-radius: 99px; z-index: 3; display: none; pointer-events: none;\n  background: linear-gradient(90deg, rgba(251,191,36,.95), rgba(251,191,36,0));\n  transform-origin: left center; box-shadow: 0 0 10px rgba(251,191,36,.7);\n}\n.carrom-tip { text-align: center; color: var(--hint); font-size: 12.5px; font-weight: 700; margin-top: 2px; }\n\n/* ---------- Penalty Shootout ---------- */\n.penalty-area { position: relative; max-width: 380px; margin: 10px auto; }\n.penalty-goal {\n  position: relative; aspect-ratio: 16/10; border: 4px solid #e8ecf5; border-radius: 10px; overflow: hidden;\n  background:\n    repeating-linear-gradient(0deg, rgba(255,255,255,.09) 0 2px, transparent 2px 14px),\n    repeating-linear-gradient(90deg, rgba(255,255,255,.09) 0 2px, transparent 2px 14px),\n    linear-gradient(180deg, #177245, #052e16);\n  box-shadow: inset 0 0 34px rgba(0,0,0,.55), 0 12px 30px rgba(0,0,0,.45);\n}\n.pen-zones { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3,1fr); grid-template-rows: repeat(2,1fr); }\n.pen-zone { border: 1px dashed rgba(255,255,255,.22); }\n.pen-zone.aim { background: rgba(251,191,36,.32); box-shadow: inset 0 0 0 3px var(--gold); }\n.pen-zone.goal { background: rgba(34,197,94,.5); }\n.pen-zone.miss { background: rgba(244,63,94,.45); }\n.pen-keeper {\n  position: absolute; font-size: 42px; z-index: 3; pointer-events: none;\n  transform: translate(-50%,-50%); transition: left .35s ease, top .35s ease;\n  filter: drop-shadow(0 6px 10px rgba(0,0,0,.65));\n}\n.pen-ball {\n  position: absolute; font-size: 32px; z-index: 4; pointer-events: none;\n  transform: translate(-50%,-50%); transition: left .28s ease, top .28s ease;\n  filter: drop-shadow(0 4px 8px rgba(0,0,0,.55));\n}\n.pen-msg { text-align: center; font-weight: 800; font-size: 15px; min-height: 22px; margin-top: 8px; }\n\n/* ---------- Reduced motion ---------- */\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }\n}\n', "/js/app.js": `/* ============================================================
+   Game Hub Mini App - frontend logic
+   ============================================================ */
+const state = {
+  token: null, user: null, config: null, referral: null, scope: 'weekly', gameFilter: 'all',
+  playsSinceAd: 0, lastInterstitialAt: 0,
+};
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  const res = await fetch('/api' + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+function showScreen(name) {
+  ['play', 'board', 'profile'].forEach((s) => $('screen-' + s).classList.toggle('hidden', s !== name));
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
+  if (name === 'board') loadBoard();
+  if (name === 'profile') loadProfile();
+}
+
+function updateHeader() {
+  if (!state.user) return;
+  const pop = (id, val) => {
+    const n = $(id);
+    if (!n) return;
+    const prev = Number(n.dataset.v || 0);
+    n.textContent = val || 0;
+    n.dataset.v = val || 0;
+    if ((val || 0) > prev) { n.classList.remove('coin-pop'); void n.offsetWidth; n.classList.add('coin-pop'); }
+  };
+  pop('totalTokens', state.user.totalTokens || 0);
+  pop('weeklyTokens', state.user.weeklyTokens || 0);
+}
+
+/* ---------------- Auth ---------------- */
+async function auth() {
+  let initData = '';
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData) { initData = tg.initData; tg.ready(); tg.expand(); }
+  else if (new URLSearchParams(location.search).get('dev') === '1') initData = 'dev';
+
+  const r = await api('/auth/telegram', { method: 'POST', body: { initData } });
+  if (!r.ok) { toast('Auth failed: ' + (r.data.error || '')); return false; }
+  state.token = r.data.token;
+  state.user = r.data.user;
+  if (r.data.referral) toast(\`+\${r.data.referral.refereeBonus} referral bonus!\`);
+  return true;
+}
+
+async function refreshMe() {
+  const r = await api('/me');
+  if (r.ok) {
+    state.user = { ...state.user, ...r.data.user };
+    state.referralLink = r.data.referralLink;
+    state.rankAlltime = r.data.rankAlltime;
+    state.rankWeekly = r.data.rankWeekly;
+    state.weeklyPrize = r.data.weeklyPrize;
+    state.prizeSplit = r.data.prizeSplit || state.config?.prizeSplit || null;
+    updateHeader();
+  }
+  return r;
+}
+
+/* ---------------- Games list ---------------- */
+function renderGames() {
+  const heroPrize = $('heroPrizeAmt');
+  if (heroPrize && state.config) heroPrize.textContent = state.config.weeklyPrize ?? 500;
+  const list = $('gameList');
+  list.innerHTML = '';
+  (state.config.games || []).forEach((g, idx) => {
+    const c = el('div', 'game-card game-' + g.id);
+    c.style.animationDelay = (idx * 80) + 'ms';
+    c.innerHTML = \`<div class="ico">\${g.icon}</div><div class="name">\${g.name}</div><div class="desc">\${g.description}</div><div class="play-pill">\u25B6 Play Now \xBB</div>\`;
+    c.onclick = () => openGame(g.id);
+    list.appendChild(c);
+  });
+
+  const join = $('joinCard');
+  if (state.config.requireChannel && state.config.channel) {
+    const ch = state.config.channel.replace('@', '');
+    join.classList.remove('hidden');
+    join.innerHTML = \`\u{1F4E3} Join our channel to play &amp; <b>win prizes!</b><br><a href="https://t.me/\${ch}" target="_blank" rel="noopener">\u25B6 @\${ch}</a>\`;
+  } else join.classList.add('hidden');
+}
+
+/* ---------------- Open a game ---------------- */
+async function openGame(id) {
+  await maybeShowInterstitial();
+  $('gameList').classList.add('hidden');
+  const area = $('gameArea'); area.innerHTML = \`<button class="btn ghost back">\u2190 Back</button>\`;
+  area.querySelector('.back').onclick = closeGame;
+  if (id === 'quiz') quizGame(area);
+  else if (id === 'tap') tapGame(area);
+  else if (id === 'memory') memoryGame(area);
+  else if (id === 'ludo') ludoGame(area);
+  else if (id === 'carrom') carromGame(area);
+  else if (id === 'penalty') penaltyGame(area);
+  else area.innerHTML += '<p>Unknown game.</p>';
+}
+function closeGame() {
+  $('gameArea').innerHTML = '';
+  $('gameList').classList.remove('hidden');
+}
+
+function showResult(area, r, gameId) {
+  state.playsSinceAd = (state.playsSinceAd || 0) + 1;
+  const a = adsConfig();
+  const box = el('div', 'result');
+  box.innerHTML = \`<div class="result-ico">\u{1F3C6}</div>
+    <div class="big">+<span id="resultTokens">0</span> tokens</div>
+    <div class="score-line">\u{1F3AF} Score: \${r.score}</div>
+    \${r.detail ? '<div style="color:var(--hint);font-size:13px">' + JSON.stringify(r.detail) + '</div>' : ''}
+    \${a?.rewardedAvailable && r.playId && r.tokens > 0 ? \`<button class="btn btn-gold" data-watch-ad data-placement="double:\${r.playId}">\u{1F4FA} Ad Dekho \u2014 Is Game Ke +\${Math.min(r.tokens, a.doubleMaxTokens || 30)} Tokens DOUBLE Karo!</button>\` : ''}
+    \${a?.rewardedAvailable ? \`<button class="btn ghost" data-watch-ad>\u{1F381} Ad dekho +\${a.rewardTokens} bonus tokens</button>\` : ''}
+    <button class="btn back">\u25B6\uFE0F Play again</button>\`;
+  area.appendChild(box);
+  launchConfetti(box);
+  // Count-up animation for earned tokens
+  const tokEl = box.querySelector('#resultTokens');
+  if (tokEl) {
+    const target = r.tokens || 0; const t0 = Date.now(); const dur = target > 0 ? 750 : 0;
+    const tick = () => {
+      const p = dur ? Math.min(1, (Date.now() - t0) / dur) : 1;
+      tokEl.textContent = Math.round(target * (1 - Math.pow(1 - p, 3)));
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    if (dur) requestAnimationFrame(tick); else tokEl.textContent = target;
+  }
+  box.querySelector('.back').onclick = () => { if (gameId) { closeGame(); openGame(gameId); } else location.reload(); };
+  refreshMe();
+}
+
+function launchConfetti(container) {
+  const box = el('div', 'confetti-box');
+  const colors = ['#fbbf24', '#ec4899', '#8b5cf6', '#22c55e', '#38bdf8', '#f43f5e'];
+  for (let i = 0; i < 26; i++) {
+    const piece = el('span', 'confetti-piece');
+    piece.style.left = (8 + Math.random() * 84) + '%';
+    piece.style.background = colors[i % colors.length];
+    piece.style.setProperty('--dx', (Math.random() * 180 - 90).toFixed(0) + 'px');
+    piece.style.setProperty('--rot', (Math.random() * 540 - 180).toFixed(0) + 'deg');
+    piece.style.animationDelay = (Math.random() * 0.18).toFixed(2) + 's';
+    if (i % 3 === 0) piece.style.borderRadius = '50%';
+    box.appendChild(piece);
+  }
+  container.appendChild(box);
+  setTimeout(() => box.remove(), 1900);
+}
+
+async function submitPlay(area, gameId, payload) {
+  const r = await api('/play', { method: 'POST', body: { gameId, payload } });
+  if (!r.ok) {
+    if (r.data.error === 'channel_required') { toast('Join the channel first!'); renderGames(); closeGame(); return; }
+    toast('Error: ' + (r.data.error || r.status)); return;
+  }
+  showResult(area, r.data, gameId);
+}
+
+/* ---------------- Quiz ---------------- */
+async function quizGame(area) {
+  const r = await api('/game/quiz/round', { method: 'POST' });
+  if (!r.ok) return toast('Could not start quiz');
+  const { roundId, round } = r.data;
+  const answers = {};
+  const wrap = el('div');
+  round.forEach((q, qi) => {
+    const qd = el('div', 'q');
+    qd.style.animationDelay = (qi * 90) + 'ms';
+    qd.innerHTML = \`<div class="qt">\${q.q}</div>\`;
+    q.options.forEach((opt, i) => {
+      const o = el('div', 'opt', opt);
+      o.onclick = () => { qd.querySelectorAll('.opt').forEach((x) => x.classList.remove('sel')); o.classList.add('sel'); answers[q.qid] = i; };
+      qd.appendChild(o);
+    });
+    wrap.appendChild(qd);
+  });
+  area.appendChild(wrap);
+  const btn = el('button', 'btn', 'Submit');
+  btn.onclick = async () => {
+    if (Object.keys(answers).length < round.length) return toast('Answer all questions');
+    btn.disabled = true;
+    await submitPlay(area, 'quiz', { roundId, answers });
+  };
+  area.appendChild(btn);
+}
+
+/* ---------------- Tap Frenzy ---------------- */
+function tapGame(area) {
+  const duration = 10000;
+  let taps = 0, ended = false;
+  const timer = el('div', 'timer', '10');
+  const barWrap = el('div', 'timebar', '<div></div>');
+  const barFill = barWrap.firstChild;
+  const count = el('div', 'tapcount', '\u{1F446} 0 taps');
+  const btn = el('button', 'tap-btn', 'TAP! \u{1F446}');
+  const wrap = el('div', 'tap-wrap');
+  wrap.appendChild(btn);
+  area.append(timer, barWrap, count, wrap);
+  btn.onclick = () => {
+    if (ended) return;
+    taps++;
+    count.textContent = '\u{1F446} ' + taps + ' taps';
+    count.classList.remove('bump'); void count.offsetWidth; count.classList.add('bump');
+    const rip = el('span', 'tap-ripple');
+    wrap.appendChild(rip);
+    setTimeout(() => rip.remove(), 550);
+  };
+  const start = Date.now();
+  const iv = setInterval(() => {
+    if (!area.isConnected) { clearInterval(iv); return; }
+    const remainMs = duration - (Date.now() - start);
+    const left = Math.max(0, Math.ceil(remainMs / 1000));
+    timer.textContent = left;
+    barFill.style.width = Math.max(0, (remainMs / duration) * 100) + '%';
+    const danger = left <= 3 && remainMs > 0;
+    timer.classList.toggle('danger', danger);
+    barFill.classList.toggle('danger', danger);
+    if (remainMs <= 0) {
+      clearInterval(iv); ended = true; btn.disabled = true; btn.textContent = '\u23F0 Time Up!';
+      submitPlay(area, 'tap', { taps, durationMs: duration });
+    }
+  }, 50);
+}
+
+/* ---------------- Memory Match ---------------- */
+function memoryGame(area) {
+  const emojis = ['\u{1F34E}', '\u{1F34C}', '\u{1F347}', '\u{1F349}', '\u{1F353}', '\u{1F352}', '\u{1F95D}', '\u{1F351}'];
+  const deck = [...emojis, ...emojis].sort(() => Math.random() - 0.5);
+  const pairs = emojis.length;
+  let moves = 0, matched = 0, first = null, lock = false, startTime = 0;
+
+  const grid = el('div', 'mem-grid');
+  area.appendChild(grid);
+  deck.forEach((emoji, idx) => {
+    const card = el('div', 'mem-card', '<div class="mem-inner"><div class="mem-face mem-front">\u2726</div><div class="mem-face mem-back">?</div></div>');
+    card.style.animationDelay = (idx * 35) + 'ms';
+    card.dataset.emoji = emoji; card.dataset.idx = idx;
+    card.onclick = () => flip(card);
+    grid.appendChild(card);
+  });
+
+  function flip(card) {
+    if (lock || card.classList.contains('flip') || card.classList.contains('done')) return;
+    if (!startTime) startTime = Date.now();
+    card.classList.add('flip');
+    const backFace = card.querySelector('.mem-back'); if (backFace) backFace.textContent = card.dataset.emoji;
+    if (!first) { first = card; return; }
+    moves++;
+    if (first.dataset.emoji === card.dataset.emoji) {
+      first.classList.add('done'); card.classList.add('done'); first = null; matched++;
+      const mp = $('memPairs'); if (mp) mp.textContent = matched;
+      if (matched === pairs) {
+        const timeMs = Date.now() - startTime;
+        submitPlay(area, 'memory', { pairs, moves, timeMs });
+      }
+    } else {
+      lock = true;
+      setTimeout(() => { first.classList.remove('flip'); card.classList.remove('flip'); first = null; lock = false; }, 700);
+    }
+  }
+  area.appendChild(el('div', 'mem-hud', \`\u{1F3AF} Moves: <span id="moves">0</span> \xB7 \u{1F0CF} Pairs: <span id="memPairs">0</span>/\${pairs}\`));
+  const mv = $('moves'); const obs = setInterval(() => { if (!area.isConnected || matched === pairs) { clearInterval(obs); return; } const mNow = $('moves'); if (mNow) mNow.textContent = moves; }, 200);
+}
+
+
+/* ---------------- Ludo Sprint ---------------- */
+function ludoGame(area) {
+  const TRACK = 36, COLS = 6, MAX_TURNS = 25;
+  const cellXY = (i) => {
+    const idx = Math.max(0, Math.min(TRACK - 1, i));
+    const row = Math.floor(idx / COLS);
+    const col = row % 2 === 0 ? idx % COLS : COLS - 1 - (idx % COLS);
+    return { x: ((col + 0.5) * 100) / COLS, y: ((row + 0.5) * 100) / COLS };
+  };
+  const hud = el('div', 'mem-hud', '\u{1F534} Tum: <span id="ludoP">0</span> \xB7 \u{1F535} CPU: <span id="ludoC">0</span> \xB7 \u{1F3C1} Finish: 36');
+  const board = el('div', 'ludo-board');
+  const cells = el('div', 'ludo-cells');
+  for (let i = 0; i < TRACK; i++) {
+    const row = Math.floor(i / COLS);
+    const col = row % 2 === 0 ? i % COLS : COLS - 1 - (i % COLS);
+    const cell = el('div', 'ludo-cell' + ((row + col) % 2 ? ' alt' : '') + (i === 0 ? ' start' : '') + (i === TRACK - 1 ? ' finish' : ''),
+      i === 0 ? 'START' : i === TRACK - 1 ? '\u{1F3C1}' : '');
+    cell.style.gridRow = row + 1; cell.style.gridColumn = col + 1;
+    cells.appendChild(cell);
+  }
+  const pPawn = el('div', 'ludo-pawn me', '\u265F');
+  const cPawn = el('div', 'ludo-pawn cpu', '\u265F');
+  const place = (pawn, pos, offPx) => {
+    const { x, y } = cellXY(pos);
+    pawn.style.left = \`calc(\${x}% + \${offPx}px)\`;
+    pawn.style.top = y + '%';
+  };
+  place(pPawn, 0, -10); place(cPawn, 0, 10);
+  board.append(cells, pPawn, cPawn);
+  const diceWrap = el('div', 'ludo-hud', '<span class="ludo-dice" id="ludoDice">\u{1F3B2}</span>');
+  const msg = el('div', 'ludo-msg', '\u{1F3B2} Tumhari baari \u2014 ROLL dabao!');
+  const btn = el('button', 'btn', '\u{1F3B2} ROLL DICE');
+  area.append(hud, board, diceWrap, msg, btn);
+
+  const faces = ['\u2680', '\u2681', '\u2682', '\u2683', '\u2684', '\u2685'];
+  let pPos = 0, cPos = 0, pRolls = [], cRolls = [], busy = false, over = false;
+  const alive = () => area.isConnected;
+  async function rollDice() {
+    const d = $('ludoDice');
+    if (d) d.classList.add('rolling');
+    const iv = setInterval(() => { const elx = $('ludoDice'); if (elx) elx.textContent = faces[Math.floor(Math.random() * 6)]; }, 70);
+    await sleep(420);
+    clearInterval(iv);
+    const val = 1 + Math.floor(Math.random() * 6);
+    if (d) { d.textContent = faces[val - 1]; d.classList.remove('rolling'); }
+    return val;
+  }
+  async function movePawn(pawn, from, to, offPx) {
+    const target = Math.min(to, TRACK - 1);
+    for (let step = from + 1; step <= target; step++) { place(pawn, step, offPx); await sleep(170); if (!alive()) return; }
+    place(pawn, target, offPx);
+  }
+  function finish(text) {
+    over = true;
+    btn.disabled = true; btn.textContent = text;
+    msg.textContent = text;
+    if (!alive()) return;
+    submitPlay(area, 'ludo', { playerRolls: pRolls, cpuRolls: cRolls, playerPos: pPos, cpuPos: cPos });
+  }
+  btn.onclick = async () => {
+    if (busy || over) return;
+    busy = true; btn.disabled = true;
+    msg.textContent = 'Tum roll kar rahe ho\u2026';
+    const r1 = await rollDice(); if (!alive()) return;
+    pRolls.push(r1);
+    await movePawn(pPawn, pPos, pPos + r1, -10); if (!alive()) return;
+    pPos += r1;
+    const lp = $('ludoP'); if (lp) lp.textContent = pPos;
+    if (pPos >= TRACK) { finish('\u{1F3C6} Tum jeet gaye!'); return; }
+    msg.textContent = \`Tumhara dice: \${r1} \u2014 ab CPU ki baari\u2026\`;
+    await sleep(450); if (!alive()) return;
+    const r2 = await rollDice(); if (!alive()) return;
+    cRolls.push(r2);
+    await movePawn(cPawn, cPos, cPos + r2, 10); if (!alive()) return;
+    cPos += r2;
+    const lc = $('ludoC'); if (lc) lc.textContent = cPos;
+    if (cPos >= TRACK) { finish('\u{1F916} CPU jeet gaya!'); return; }
+    if (pRolls.length >= MAX_TURNS) { finish(pPos > cPos ? '\u{1F3C6} Tum aage ho \u2014 jeet!' : '\u{1F916} CPU aage hai \u2014 haar!'); return; }
+    busy = false; btn.disabled = false;
+    msg.textContent = \`CPU dice: \${r2} \u2014 tumhari baari, ROLL dabao!\`;
+  };
+}
+
+/* ---------------- Carrom Board ---------------- */
+function carromGame(area) {
+  const COIN_R = 3.8, STR_R = 4.6, POCKET_R = 5.8, MAX_SHOTS = 10;
+  const POCKETS = [{ x: 4, y: 4 }, { x: 96, y: 4 }, { x: 4, y: 96 }, { x: 96, y: 96 }];
+  const defs = [{ x: 50, y: 50, t: 'queen' }];
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 3) * i;
+    defs.push({ x: 50 + Math.cos(a) * 10.5, y: 50 + Math.sin(a) * 10.5, t: i % 2 ? 'black' : 'white' });
+  }
+  defs.push({ x: 35.5, y: 42, t: 'white' }, { x: 64.5, y: 58, t: 'black' });
+  const coins = defs.map((d) => ({ ...d, vx: 0, vy: 0, active: true, el: null }));
+  const striker = { x: 50, y: 84, vx: 0, vy: 0 };
+  let shotsLeft = MAX_SHOTS, pocketedCoins = 0, fouls = 0;
+  let moving = false, over = false, aiming = false, aimVec = null, lastT = 0, shotStart = 0;
+
+  const hud = el('div', 'carrom-hud', '\u{1F94F} Coins: <span id="carromCoins">0</span>/9 \xB7 \u{1F3AF} Shots: <span id="carromShots">10</span> \xB7 \u274C Fouls: <span id="carromFouls">0</span>');
+  const board = el('div', 'carrom-board');
+  board.appendChild(el('div', 'carrom-center'));
+  board.appendChild(el('div', 'carrom-base'));
+  POCKETS.forEach((pk) => {
+    const pocket = el('div', 'carrom-pocket');
+    pocket.style.left = pk.x + '%'; pocket.style.top = pk.y + '%';
+    board.appendChild(pocket);
+  });
+  coins.forEach((c) => {
+    c.el = el('div', 'carrom-coin ' + c.t);
+    board.appendChild(c.el);
+  });
+  const strikerEl = el('div', 'carrom-striker');
+  const aimEl = el('div', 'carrom-aim');
+  board.append(aimEl, strikerEl);
+  const tip = el('div', 'carrom-tip', '\u{1F446} Striker ko drag karke aim karo, chhodo \u2014 shot!');
+  area.append(hud, board, tip);
+
+  const placeEl = (elm, o) => { elm.style.left = o.x + '%'; elm.style.top = o.y + '%'; };
+  const updateHUD = () => {
+    const a = $('carromCoins'), b = $('carromShots'), c = $('carromFouls');
+    if (a) a.textContent = pocketedCoins;
+    if (b) b.textContent = shotsLeft;
+    if (c) c.textContent = fouls;
+  };
+  const resetStriker = () => { striker.x = 50; striker.y = 84; striker.vx = 0; striker.vy = 0; placeEl(strikerEl, striker); };
+  coins.forEach((c) => placeEl(c.el, c));
+  resetStriker(); updateHUD();
+
+  const boardPoint = (ev) => {
+    const r = board.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100)),
+      y: Math.max(0, Math.min(100, ((ev.clientY - r.top) / r.height) * 100)),
+    };
+  };
+  function showAim(p) {
+    const dx = p.x - striker.x, dy = p.y - striker.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 2) { aimEl.style.display = 'none'; aimVec = null; return; }
+    const power = Math.min(1, len / 45);
+    aimVec = { x: dx / len, y: dy / len, power };
+    aimEl.style.display = 'block';
+    aimEl.style.left = striker.x + '%';
+    aimEl.style.top = striker.y + '%';
+    aimEl.style.width = (power * 27) + '%';
+    aimEl.style.transform = \`rotate(\${Math.atan2(dy, dx) * 180 / Math.PI}deg)\`;
+  }
+  function shoot() {
+    shotsLeft--; updateHUD();
+    striker.vx = aimVec.x * aimVec.power * 2.9;
+    striker.vy = aimVec.y * aimVec.power * 2.9;
+    moving = true; shotStart = Date.now(); lastT = performance.now();
+    tip.textContent = '\u{1F3AF} Shot chal raha hai\u2026';
+    requestAnimationFrame(step);
+  }
+  function endShot(strikerFoul) {
+    moving = false;
+    striker.vx = 0; striker.vy = 0;
+    coins.forEach((c) => { c.vx = 0; c.vy = 0; });
+    if (strikerFoul) tip.textContent = '\u274C Foul! Striker pocket ho gaya.';
+    if (coins.every((c) => !c.active) || shotsLeft <= 0) { finishGame(); return; }
+    resetStriker();
+    if (!strikerFoul) tip.textContent = '\u{1F446} Agli baari \u2014 striker ghumao!';
+    else setTimeout(() => { if (area.isConnected && !over) tip.textContent = '\u{1F446} Agli baari \u2014 striker ghumao!'; }, 1400);
+  }
+  function finishGame() {
+    if (over) return;
+    over = true;
+    aimEl.style.display = 'none';
+    tip.textContent = \`\u{1F3C1} Khatam! Coins: \${pocketedCoins}/9 \xB7 Fouls: \${fouls}\`;
+    if (!area.isConnected) return;
+    submitPlay(area, 'carrom', { shotsUsed: MAX_SHOTS - shotsLeft, coinsPocketed: pocketedCoins, fouls });
+  }
+  function step(now) {
+    if (!area.isConnected || over) return;
+    let dt = (now - lastT) / 16.7; lastT = now;
+    dt = Math.max(0.2, Math.min(3, dt));
+    // move striker + coins, wall bounces
+    const moveObj = (o, r) => {
+      o.x += o.vx * dt; o.y += o.vy * dt;
+      if (o.x < r) { o.x = r; o.vx = Math.abs(o.vx); }
+      if (o.x > 100 - r) { o.x = 100 - r; o.vx = -Math.abs(o.vx); }
+      if (o.y < r) { o.y = r; o.vy = Math.abs(o.vy); }
+      if (o.y > 100 - r) { o.y = 100 - r; o.vy = -Math.abs(o.vy); }
+      o.vx *= 0.99; o.vy *= 0.99;
+    };
+    moveObj(striker, STR_R);
+    coins.forEach((c) => { if (c.active) moveObj(c, COIN_R); });
+    // striker -> coin hits
+    coins.forEach((c) => {
+      if (!c.active) return;
+      const dx = c.x - striker.x, dy = c.y - striker.y;
+      const dist = Math.hypot(dx, dy), minDist = STR_R + COIN_R;
+      if (dist > 0.01 && dist < minDist) {
+        const nx = dx / dist, ny = dy / dist;
+        c.x = striker.x + nx * minDist; c.y = striker.y + ny * minDist;
+        const vn = striker.vx * nx + striker.vy * ny;
+        if (vn > 0) {
+          c.vx = striker.vx * 0.92; c.vy = striker.vy * 0.92;
+          striker.vx *= 0.55; striker.vy *= 0.55;
+        }
+      }
+    });
+    // coin -> coin collisions (simple elastic exchange along the normal)
+    for (let i = 0; i < coins.length; i++) {
+      for (let j = i + 1; j < coins.length; j++) {
+        const a = coins[i], b = coins[j];
+        if (!a.active || !b.active) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy), minDist = COIN_R * 2;
+        if (dist > 0.01 && dist < minDist) {
+          const nx = dx / dist, ny = dy / dist, push = (minDist - dist) / 2;
+          a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+          const va = a.vx * nx + a.vy * ny, vb = b.vx * nx + b.vy * ny;
+          a.vx += (vb - va) * nx; a.vy += (vb - va) * ny;
+          b.vx += (va - vb) * nx; b.vy += (va - vb) * ny;
+        }
+      }
+    }
+    // pockets
+    let strikerPocketed = false;
+    if (POCKETS.some((pk) => Math.hypot(striker.x - pk.x, striker.y - pk.y) < POCKET_R)) {
+      strikerPocketed = true; fouls++; updateHUD();
+    }
+    coins.forEach((c) => {
+      if (!c.active) return;
+      if (POCKETS.some((pk) => Math.hypot(c.x - pk.x, c.y - pk.y) < POCKET_R)) {
+        c.active = false; c.el.style.display = 'none';
+        pocketedCoins++; updateHUD();
+        tip.textContent = '\u{1F3AF} Coin pocket ho gaya!';
+      }
+    });
+    placeEl(strikerEl, striker);
+    coins.forEach((c) => { if (c.active) placeEl(c.el, c); });
+    const still = Math.hypot(striker.vx, striker.vy) < 0.04 &&
+      coins.every((c) => !c.active || Math.hypot(c.vx, c.vy) < 0.04);
+    if (strikerPocketed || still || Date.now() - shotStart > 6000) { endShot(strikerPocketed); return; }
+    requestAnimationFrame(step);
+  }
+  board.addEventListener('pointerdown', (ev) => {
+    if (moving || over || shotsLeft <= 0) return;
+    aiming = true;
+    try { board.setPointerCapture(ev.pointerId); } catch {}
+    showAim(boardPoint(ev));
+    ev.preventDefault();
+  });
+  board.addEventListener('pointermove', (ev) => { if (aiming) showAim(boardPoint(ev)); });
+  const release = () => {
+    if (!aiming) return;
+    aiming = false;
+    aimEl.style.display = 'none';
+    if (aimVec && aimVec.power > 0.08 && !moving && !over) shoot();
+    aimVec = null;
+  };
+  board.addEventListener('pointerup', release);
+  board.addEventListener('pointercancel', release);
+}
+
+/* ---------------- Penalty Shootout ---------------- */
+function penaltyGame(area) {
+  const ROUNDS = 5;
+  let round = 0, goals = 0, highlight = 0, busy = false, over = false;
+  const shots = [], keeperArr = [];
+  const zoneCenter = (z) => ({ x: ((z % 3) + 0.5) * (100 / 3), y: z < 3 ? 25 : 75 });
+
+  const hud = el('div', 'mem-hud', '\u26BD Round: <span id="penRound">1</span>/5 \xB7 \u{1F945} Goals: <span id="penGoals">0</span>');
+  const wrap = el('div', 'penalty-area');
+  const goal = el('div', 'penalty-goal');
+  const zonesLayer = el('div', 'pen-zones');
+  const zoneEls = [];
+  for (let z = 0; z < 6; z++) { const zn = el('div', 'pen-zone'); zonesLayer.appendChild(zn); zoneEls.push(zn); }
+  const keeperEl = el('div', 'pen-keeper', '\u{1F9E4}');
+  const ballEl = el('div', 'pen-ball', '\u26BD');
+  goal.append(zonesLayer, keeperEl, ballEl);
+  wrap.appendChild(goal);
+  const msg = el('div', 'pen-msg', '\u{1F3AF} Aim ghum raha hai \u2014 sahi time par SHOOT dabao!');
+  const btn = el('button', 'btn', '\u26BD SHOOT!');
+  area.append(hud, wrap, msg, btn);
+
+  const setKeeper = (z) => { const c = zoneCenter(z); keeperEl.style.left = c.x + '%'; keeperEl.style.top = c.y + '%'; };
+  const setBall = (z) => {
+    if (z == null) { ballEl.style.left = '50%'; ballEl.style.top = '90%'; return; }
+    const c = zoneCenter(z); ballEl.style.left = c.x + '%'; ballEl.style.top = c.y + '%';
+  };
+  setKeeper(4); setBall(null);
+  zoneEls[0].classList.add('aim');
+
+  const iv = setInterval(() => {
+    if (!area.isConnected) { clearInterval(iv); return; }
+    if (busy || over) return;
+    zoneEls[highlight].classList.remove('aim');
+    highlight = (highlight + 1) % 6;
+    zoneEls[highlight].classList.add('aim');
+  }, 420);
+
+  btn.onclick = async () => {
+    if (busy || over) return;
+    busy = true; btn.disabled = true;
+    const shot = highlight;
+    const keep = Math.floor(Math.random() * 6);
+    shots.push(shot); keeperArr.push(keep);
+    zoneEls.forEach((zn) => zn.classList.remove('aim'));
+    setKeeper(keep); setBall(shot);
+    await sleep(430); if (!area.isConnected) return;
+    const goalScored = shot !== keep;
+    zoneEls[shot].classList.add(goalScored ? 'goal' : 'miss');
+    if (goalScored) { goals++; msg.textContent = '\u{1F945} GOAL! Kya shot tha! \u{1F525}'; }
+    else msg.textContent = '\u{1F9E4} Keeper ne pakad liya!';
+    const pg = $('penGoals'); if (pg) pg.textContent = goals;
+    await sleep(980); if (!area.isConnected) return;
+    zoneEls[shot].classList.remove('goal', 'miss');
+    ballEl.style.transition = 'none'; setBall(null);
+    requestAnimationFrame(() => { ballEl.style.transition = ''; });
+    round++;
+    if (round >= ROUNDS) {
+      over = true; clearInterval(iv);
+      btn.textContent = \`\u{1F3C1} Khatam \u2014 Goals: \${goals}/5\`;
+      msg.textContent = goals >= 4 ? '\u{1F3C6} Champion performance!' : '\u{1F3C1} Game khatam!';
+      submitPlay(area, 'penalty', { shots, keeper: keeperArr });
+      return;
+    }
+    const pr = $('penRound'); if (pr) pr.textContent = round + 1;
+    setKeeper(Math.floor(Math.random() * 6));
+    msg.textContent = '\u{1F3AF} Aim ghum raha hai \u2014 sahi time par SHOOT dabao!';
+    busy = false; btn.disabled = false;
+    zoneEls[highlight].classList.add('aim');
+  };
+}
+
+/* ---------------- Leaderboard ---------------- */
+async function loadBoard() {
+  const r = await api(\`/leaderboard?scope=\${state.scope}&game=\${state.gameFilter}&limit=50\`);
+  const box = $('boardList'); box.innerHTML = '';
+  if (!r.ok) return toast('Board error');
+  if (!r.data.board.length) { box.innerHTML = '<p style="color:var(--hint)">No players yet. Be the first!</p>'; return; }
+  const split = state.config?.prizeSplit || state.prizeSplit || [];
+  if (state.scope === 'weekly' && split.length) {
+    const hdr = el('div', 'prize-banner',
+      \`\u{1F3C6} Weekly Prize Pool: <b>\u20B9\${state.config?.weeklyPrize ?? split.reduce((a,b)=>a+b,0)}</b> \u2014 Top \${split.length} me baanta jayega<br>\` +
+      split.map((amt, i) => \`#\${i+1}: \u20B9\${amt}\`).join(' \xB7 ') +
+      \`<br><button class="btn ghost" data-watch-ad style="margin-top:8px">\u{1F4FA} Ad Dekho +\${state.config?.ads?.rewardTokens ?? ''} Bonus Tokens</button><div id="adTaskBoard" style="margin-top:6px"></div>\`);
+    box.appendChild(hdr);
+  }
+  const medals = { 1: '\u{1F947}', 2: '\u{1F948}', 3: '\u{1F949}' };
+  r.data.board.forEach((row) => {
+    const name = row.first_name || row.username || 'Player';
+    const div = el('div', 'row' + (row.rank <= 3 ? ' top' + row.rank : ''));
+    div.style.animationDelay = (Math.min(row.rank, 15) * 45) + 'ms';
+    const prizeBadge = (state.scope === 'weekly' && split[row.rank - 1] != null)
+      ? \`<div class="prize-amt">\u{1F3C6} \u20B9\${split[row.rank - 1]}</div>\` : '';
+    div.innerHTML = \`<div class="rk">\${medals[row.rank] || row.rank}</div>
+      <div class="avatar" style="--av:\${(row.rank * 47 + name.length * 31) % 360}">\${esc(name.trim().charAt(0) || 'P')}</div>
+      <div class="nm">\${esc(name)}<small>@\${esc(row.username || '\u2014')} \xB7 \${row.plays} plays</small></div>
+      \${prizeBadge}
+      <div class="tk">\${row.tokens} \u{1FA99}</div>\`;
+    box.appendChild(div);
+  });
+  if (typeof refreshAdTask === 'function') refreshAdTask();
+}
+
+/* ---------------- Profile ---------------- */
+async function loadProfile() {
+  const r = await refreshMe();
+  if (!r.ok) return;
+  const body = $('profileBody');
+  const u = state.user;
+  const link = state.referralLink || '#';
+  const displayName = u.firstName || u.username || 'Player';
+  const initial = displayName.trim().charAt(0) || 'P';
+  const avHue = (displayName.length * 53 + (u.totalTokens || 0)) % 360;
+  body.innerHTML = \`
+    <div class="profile-head">
+      <div class="avatar-lg" style="--av:\${avHue}">\${esc(initial)}</div>
+      <div>
+        <div class="profile-name">\${esc(displayName)}</div>
+        <div class="profile-uname">\${u.username ? '@' + esc(u.username) : 'Game Hub Player'}</div>
+      </div>
+    </div>
+    <div class="stat-tiles">
+      <div class="tile"><span class="tv">\u{1FA99} \${u.totalTokens}</span><span class="tl">Total Tokens</span></div>
+      <div class="tile"><span class="tv">\u{1F525} \${u.weeklyTokens}</span><span class="tl">This Week</span></div>
+      <div class="tile"><span class="tv">#\${state.rankAlltime || '\u2014'}</span><span class="tl">\u{1F3C5} All-time Rank</span></div>
+      <div class="tile"><span class="tv">#\${state.rankWeekly || '\u2014'}</span><span class="tl">\u{1F3C6} Weekly Rank</span></div>
+      <div class="tile"><span class="tv">\u{1F3AE} \${u.plays || 0}</span><span class="tl">Games Played</span></div>
+      <div class="tile"><span class="tv">\u20B9\${r.data.weeklyPrize}</span><span class="tl">Weekly Prize Pool</span></div>
+    </div>
+    <p id="adTaskProfile">\u{1F4FA} Har 3 ads par bonus tokens \u2014 sab players ke liye!</p>
+    \${(r.data.prizeSplit || []).length ? \`<p>\${r.data.prizeSplit.map((amt,i)=>\`<span class="chip">#\${i+1} \u20B9\${amt}</span>\`).join('')}</p>\` : ''}
+    <hr style="border-color:rgba(255,255,255,.1)">
+    <p><b>\u{1F465} Invite friends</b><br><span style="color:var(--hint);font-size:13px">Share your link and earn bonus tokens!</span></p>
+    <input class="txt" id="refLink" readonly value="\${link}">
+    <button class="btn" id="copyRef">\u{1F517} Copy invite link</button>
+    <button class="btn ghost" id="dailyBonus">\u{1F381} Claim daily bonus</button>
+    \${state.config?.ads?.rewardedAvailable ? \`<button class="btn ghost" data-watch-ad>\u{1F4FA} Ad Dekho +\${state.config.ads.rewardTokens} Bonus Tokens</button>\` : ''}
+  \`;
+  $('copyRef').onclick = () => { navigator.clipboard?.writeText(link); toast('Link copied!'); };
+  $('dailyBonus').onclick = async () => {
+    const d = await api('/daily-bonus', { method: 'POST' });
+    if (d.ok) toast(d.data.claimed ? \`+\${(d.data.tokens)} daily bonus!\` : 'Already claimed today');
+    loadProfile();
+  };
+  if (typeof refreshAdTask === 'function') refreshAdTask();
+}
+
+/* ---------------- Boot ---------------- */
+async function boot() {
+  const cfgR = await api('/config');
+  if (!cfgR.ok) { $('loader').textContent = 'Failed to load config'; return; }
+  state.config = cfgR.data;
+
+  const ok = await auth();
+  if (!ok) { $('loader').textContent = 'Authentication failed.'; return; }
+
+  await refreshMe();
+  $('loader').classList.add('hidden');
+  ['header', 'main', 'nav'].forEach((id) => $(id).classList.remove('hidden'));
+  renderGames();
+  renderAds();
+  updateHeader();
+
+  // Quick action tiles (useful shortcuts on the home screen)
+  const qBonus = $('quickBonus');
+  if (qBonus) qBonus.onclick = async () => {
+    const r = await api('/daily-bonus', { method: 'POST' });
+    if (r.ok) toast(r.data.claimed ? \`\u{1F381} +\${r.data.tokens} daily bonus mil gaya!\` : '\u{1F381} Aaj ka bonus mil gaya hai \u2014 kal phir aao!');
+    else toast('Error: ' + (r.data.error || r.status));
+    refreshMe();
+  };
+  const qInvite = $('quickInvite');
+  if (qInvite) qInvite.onclick = async () => {
+    await refreshMe();
+    const link = state.referralLink;
+    let copied = false;
+    try { if (link && navigator.clipboard) { await navigator.clipboard.writeText(link); copied = true; } } catch {}
+    if (copied) toast('\u{1F465} Invite link copy ho gaya \u2014 doston ko bhejo!');
+    else showScreen('profile');
+  };
+  const qBoard = $('quickBoard');
+  if (qBoard) qBoard.onclick = () => showScreen('board');
+
+  // Any "Watch Ad" button (home card, result screen, profile) uses one handler.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-watch-ad]');
+    if (b) watchRewardedAd(b);
+  });
+
+  document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => showScreen(b.dataset.screen));
+  document.querySelectorAll('.tab').forEach((t) => t.onclick = () => {
+    state.scope = t.dataset.scope;
+    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
+    loadBoard();
+  });
+}
+
+boot();
+`, "/js/ads.js": "/* ============================================================\n   ADS \u2014 multi-network waterfall (rotation)\n   Priority order comes from admin settings (e.g. monetag,adsgram,gigapub).\n   Pehle network se ad try hota hai; ad na mile (no-fill/error) to agla\n   network turant try karta hai \u2014 isse fill rate badhta hai aur income\n   rukti nahi. Reward server-side ymid attempt se exactly once credit hota hai.\n   Loaded before app.js; uses app.js globals at call time.\n   ============================================================ */\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst adsConfig = () => (state.config && state.config.ads) || null;\nconst adProviders = () => {\n  const a = adsConfig();\n  if (!a) return [];\n  if (Array.isArray(a.providers) && a.providers.length) return a.providers;\n  return a.provider ? [a.provider] : [];\n};\n\nfunction trackAdEvent(type, placement) {\n  if (!state.token || !adsConfig()?.enabled) return;\n  api('/ads/event', { method: 'POST', body: { type, placement } }).catch(() => {});\n}\n\nfunction loadScriptOnce(src, dataset = {}) {\n  return new Promise((resolve, reject) => {\n    if (!src) return reject(new Error('no src'));\n    const existing = [...document.querySelectorAll('script')].find((s) => s.dataset.adSrc === src);\n    if (existing) {\n      if (existing.dataset.loaded) return resolve();\n      existing.addEventListener('load', resolve, { once: true });\n      existing.addEventListener('error', reject, { once: true });\n      return;\n    }\n    const s = document.createElement('script');\n    s.src = src; s.async = true; s.dataset.adSrc = src;\n    Object.entries(dataset).forEach(([k, v]) => { if (v) s.dataset[k] = v; });\n    s.onload = () => { s.dataset.loaded = '1'; resolve(); };\n    s.onerror = () => reject(new Error('script load failed'));\n    document.head.appendChild(s);\n  });\n}\n\nlet sdkPromise = null;\nfunction loadRewardedSdk() {\n  if (sdkPromise) return sdkPromise;\n  const a = adsConfig();\n  if (!a || !a.rewardedAvailable) return Promise.reject(new Error('ads_not_configured'));\n  const jobs = [];\n  if (adProviders().includes('monetag')) {\n    jobs.push(loadScriptOnce(a.monetagSdkUrl, { zone: a.monetagZoneId, sdk: 'show_' + a.monetagZoneId })\n      .then(() => preloadMonetag()));\n  }\n  if (adProviders().includes('gigapub')) {\n    jobs.push(loadScriptOnce('https://ad.gigapub.tech/script?id=' + encodeURIComponent(a.gigapubProjectId)));\n  }\n  if (adProviders().includes('adsgram')) {\n    jobs.push(loadScriptOnce('https://sad.adsgram.ai/js/sad.min.js').then(() => {\n      if (window.Adsgram && !window.__adsgramCtrl) {\n        window.__adsgramCtrl = window.Adsgram.init({ blockId: String(a.adsgramBlockId) });\n      }\n    }));\n  }\n  sdkPromise = Promise.allSettled(jobs);\n  return sdkPromise;\n}\n\nfunction preloadMonetag() {\n  const a = adsConfig();\n  if (!a || a.provider !== 'monetag' && !adProviders().includes('monetag')) return;\n  const fn = window['show_' + a.monetagZoneId];\n  if (fn) fn({ type: 'preload', ymid: 'preload-' + Date.now(), timeout: 5 }).catch(() => {});\n}\n\n/* Available show-functions in priority order: [{ provider, show }] */\nfunction getShowFns() {\n  const a = adsConfig();\n  if (!a) return [];\n  const out = [];\n  adProviders().forEach((p) => {\n    if (p === 'monetag') {\n      const fn = window['show_' + a.monetagZoneId];\n      if (fn) out.push({ provider: 'monetag', show: (rq, ymid) => fn({ type: 'end', ymid, requestVar: rq, timeout: 15 }) });\n    } else if (p === 'gigapub') {\n      const fn = window.showGiga;\n      if (fn) out.push({ provider: 'gigapub', show: () => fn() });\n    } else if (p === 'adsgram') {\n      const ctrl = window.__adsgramCtrl;\n      if (ctrl) out.push({ provider: 'adsgram', show: () => ctrl.show() });\n    }\n  });\n  return out;\n}\n\n/* Waterfall: try networks in order until one actually shows an ad. */\nasync function showRewardedAny(requestVar, ymid) {\n  const fns = getShowFns();\n  if (!fns.length) throw new Error('sdk_not_ready');\n  let lastErr = null;\n  for (const f of fns) {\n    try {\n      const result = await f.show(requestVar, ymid);\n      return { result, provider: f.provider };\n    } catch (e) {\n      lastErr = e; // no-fill / error -> try next network\n    }\n  }\n  throw lastErr || new Error('no ad available');\n}\n\n/* Interstitial between games: after N plays, show one ad, then continue. */\nasync function maybeShowInterstitial() {\n  const a = adsConfig();\n  if (!a?.enabled || !a?.rewardedAvailable) return;\n  const every = a.interstitialEveryPlays || 0;\n  if (every <= 0 || state.playsSinceAd < every) return;\n  if (Date.now() - (state.lastInterstitialAt || 0) < 30000) return;\n  state.lastInterstitialAt = Date.now();\n  state.playsSinceAd = 0;\n  try {\n    await loadRewardedSdk();\n    trackAdEvent('interstitial_show', 'between_games');\n    await showRewardedAny('between_games', 'inter-' + Date.now());\n  } catch (e) { /* no-fill etc: just continue to the game */ }\n}\n\nasync function watchRewardedAd(btn) {\n  const a = adsConfig();\n  if (!a?.rewardedAvailable) { toast('Ads abhi setup nahi hue'); return; }\n  if (btn.dataset.busy) return;\n  btn.dataset.busy = '1';\n  const oldHtml = btn.innerHTML;\n  btn.disabled = true; btn.textContent = 'Ad load ho raha hai\u2026';\n  const placement = (btn.dataset.placement || 'rewarded_bonus').slice(0, 64);\n  try {\n    const start = await api('/ads/reward/start', { method: 'POST', body: { placement } });\n    if (!start.ok) {\n      if (start.data.error === 'channel_required') { toast('Pehle channel join karo!'); renderGames(); }\n      else if (start.data.error === 'reward_cooldown') toast(`Thoda wait karo \u2014 ${start.data.retryAfterSec || 60}s baad phir ad dekh sakte ho`);\n      else if (start.data.error === 'reward_daily_cap') toast('Aaj ke ad bonus khatam \u2014 kal phir try karo');\n      else if (start.data.error === 'ads_not_configured') toast('Ads abhi configured nahi hai');\n      else if (start.data.error === 'already_doubled') toast('Is game ka double bonus pehle hi le liya hai');\n      else toast('Error: ' + (start.data.error || start.status));\n      return;\n    }\n    const { ymid } = start.data;\n    await loadRewardedSdk();\n    if (!getShowFns().length) throw new Error('sdk_not_ready');\n    trackAdEvent('reward_show', placement);\n    const shown = await showRewardedAny('rewarded_bonus', ymid);\n    const result = shown.result;\n    if (result && result.reward_event_type && result.reward_event_type !== 'valued') {\n      toast('Ad pura nahi dekha gaya \u2014 bonus nahi mila');\n      return;\n    }\n    const conf = await api('/ads/reward/confirm', { method: 'POST', body: { ymid, providerShown: shown.provider } });\n    if (conf.ok && (conf.data.credited || conf.data.alreadyCredited)) {\n      toast(`+${conf.data.tokens} bonus tokens! \u{1F389}`);\n      await refreshMe();\n      refreshAdTask();\n      return;\n    }\n    if (conf.ok && conf.data.pending) {\n      // Secure mode (Monetag postback): wait briefly for server confirmation.\n      toast('Ad verify ho raha hai\u2026');\n      for (let i = 0; i < 5; i++) {\n        await sleep(1500);\n        const st = await api('/ads/reward/status?ymid=' + encodeURIComponent(ymid));\n        if (st.ok && st.data.credited) { toast(`+${st.data.tokens} bonus tokens! \u{1F389}`); await refreshMe(); refreshAdTask(); return; }\n      }\n      toast('Ad verify hone par tokens thodi der me mil jayenge');\n      return;\n    }\n    toast('Bonus confirm nahi ho paya \u2014 thodi der baad try karo');\n  } catch (e) {\n    trackAdEvent('error', 'rewarded_bonus');\n    toast('Ad abhi available nahi hai \u2014 baad me try karo');\n  } finally {\n    delete btn.dataset.busy;\n    btn.disabled = false;\n    btn.innerHTML = oldHtml;\n  }\n}\n\n/* Inject an admin-provided banner code snippet into a slot. Script tags are\n   recreated so they actually execute (innerHTML alone would not run them). */\nfunction injectBanner(container) {\n  if (!container || container.dataset.injected) return;\n  const html = adsConfig()?.bannerHtml;\n  if (!html) return;\n  container.dataset.injected = '1';\n  const target = container.querySelector('.ad-content') || container;\n  target.innerHTML = '';\n  const tpl = document.createElement('template');\n  tpl.innerHTML = html;\n  [...tpl.content.childNodes].forEach((node) => {\n    if (node.nodeType === 1 && node.tagName === 'SCRIPT') {\n      const s = document.createElement('script');\n      [...node.attributes].forEach((attr) => s.setAttribute(attr.name, attr.value));\n      if (node.src) { s.src = node.src; target.appendChild(s); }\n      else { s.textContent = node.textContent; target.appendChild(s); }\n    } else {\n      target.appendChild(node.cloneNode(true));\n    }\n  });\n}\n\nfunction renderAds() {\n  const a = adsConfig();\n  const rewardCard = $('rewardAdCard');\n  if (rewardCard) {\n    if (a?.enabled && a.rewardedAvailable) {\n      rewardCard.classList.remove('hidden');\n      const amt = $('rewardTokenAmt');\n      if (amt) amt.textContent = a.rewardTokens;\n    } else rewardCard.classList.add('hidden');\n  }\n  document.querySelectorAll('.ad-slot').forEach((slot) => {\n    if (a?.enabled && a.bannerHtml) {\n      slot.classList.remove('hidden');\n      injectBanner(slot);\n      trackAdEvent('impression', slot.dataset.placement || 'banner');\n    } else if (a?.enabled && slot.id === 'bannerHome') {\n      slot.classList.remove('hidden');\n      slot.innerHTML = '<div class=\"house-ad\">\u{1F4E2} <b>Your Brand Here</b><br><small>Is game ke sponsor bano \u2014 channel par sampark karo</small></div>';\n    } else {\n      slot.classList.add('hidden');\n    }\n  });\n  const taskCard = $('adTaskCard');\n  if (taskCard) {\n    if (a?.enabled && a.rewardedAvailable) { taskCard.classList.remove('hidden'); refreshAdTask(); }\n    else taskCard.classList.add('hidden');\n  }\n  if (a?.enabled && a.rewardedAvailable) loadRewardedSdk().catch(() => {});\n}\n\n/* Daily ad task: progress + claim per milestone (har 3 ads par ek bonus, server decides). */\nasync function refreshAdTask() {\n  if (!state.token || !adsConfig()?.rewardedAvailable) return;\n  const r = await api('/ads/task');\n  if (!r.ok) return;\n  const t = r.data;\n  const txt = $('adTaskText');\n  const fill = $('adTaskBarFill');\n  const btn = $('claimAdTaskBtn');\n  const stepPct = t.canClaim ? 100 : (t.goal > 0 ? ((t.watchedToday % t.goal) / t.goal) * 100 : 0);\n  if (fill) fill.style.width = stepPct + '%';\n  const msgHtml = t.goal <= 0 ? 'Task abhi band hai.'\n    : t.canClaim ? `\u{1F389} Bonus ready hai! <b>+${t.bonusTokens} tokens</b> claim karo \u2014 aur ads dekho, agla bonus bhi milega!`\n    : `<b>Har ${t.goal} ads par +${t.bonusTokens} bonus!</b><br>Aaj <b>${t.watchedToday} ads</b> dekhe \u2014 agla bonus <b>${t.nextGoal} ads</b> par (sirf ${t.remaining} aur dekho). Sab players ke liye, Top 10 ho ya nahi!`;\n  if (txt) txt.innerHTML = msgHtml;\n  const prof = $('adTaskProfile'); if (prof) prof.innerHTML = msgHtml;\n  const brd = $('adTaskBoard'); if (brd) brd.innerHTML = '\u{1F4FA} ' + msgHtml;\n  if (btn) {\n    btn.disabled = !t.canClaim;\n    btn.textContent = t.goal <= 0 ? '\u{1F381} Task Band Hai'\n      : t.canClaim ? `\u{1F381} +${t.bonusTokens} Bonus Claim Karo`\n      : `\u{1F381} Agla Bonus: ${t.watchedToday}/${t.nextGoal} ads`;\n  }\n}\n\nasync function claimAdTask(btn) {\n  if (btn && btn.dataset.busy) return;\n  if (btn) { btn.dataset.busy = '1'; btn.disabled = true; }\n  try {\n    const r = await api('/ads/task/claim', { method: 'POST' });\n    if (r.ok && r.data.claimed) {\n      toast(`\u{1F389} Ad task bonus +${r.data.tokens} tokens! Aur dekho, agla bonus bhi milega`);\n      await refreshMe();\n    } else if (r.data.error === 'task_not_completed') {\n      toast(`Abhi ${r.data.watchedToday} ads hue hain \u2014 agla bonus ${r.data.goal} ads par milega`);\n    } else {\n      toast('Error: ' + (r.data.error || r.status));\n    }\n    refreshAdTask();\n  } finally {\n    if (btn) { delete btn.dataset.busy; }\n  }\n}\n\n/* Any \"Watch Ad\" button (home card, result screen, profile, board) uses one handler. */\ndocument.addEventListener('click', (e) => {\n  if (!e.target.closest) return;\n  const b = e.target.closest('[data-watch-ad]');\n  if (b) { watchRewardedAd(b); return; }\n  const cb = e.target.closest('[data-claim-ad-task]');\n  if (cb && !cb.disabled) claimAdTask(cb);\n});\n", "/js/admin.js": `const $ = (id) => document.getElementById(id);
+let TOKEN = localStorage.getItem('gh_admin_token') || '';
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch('/api/admin' + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + TOKEN },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+function show(appVisible) {
+  $('login').classList.toggle('hidden', appVisible);
+  $('app').classList.toggle('hidden', !appVisible);
+}
+
+async function login() {
+  const secret = $('secret').value;
+  const r = await api('/login', { method: 'POST', body: { secret } });
+  if (r.ok) { TOKEN = r.data.token; localStorage.setItem('gh_admin_token', TOKEN); loadAll(); show(true); }
+  else $('loginErr').textContent = 'Invalid password';
+}
+
+async function loadStats() {
+  const r = await api('/dashboard');
+  if (!r.ok) return;
+  const d = r.data;
+  $('stats').innerHTML = \`
+    <div class="stat-box"><b>\${d.users}</b>Players</div>
+    <div class="stat-box"><b>\${d.plays}</b>Total plays</div>
+    <div class="stat-box"><b>\${d.activeToday}</b>Active 24h</div>
+    <div class="stat-box"><b>\${d.newToday}</b>New 24h</div>
+    <div class="stat-box"><b>\${d.tokensDist}</b>Tokens given</div>
+    <div class="stat-box"><b>\u20B9\${d.payouts.pendingAmt}</b>Pending payouts</div>
+    <div class="stat-box"><b>\u20B9\${d.payouts.paid}</b>Paid out</div>
+    <div class="stat-box"><b>\${d.banned}</b>Banned</div>
+    <div class="stat-box"><b>\u20B9\${d.weeklyPrize}</b>Weekly prize pool (Top 10)</div>
+    \${d.ads ? \`<div class="stat-box"><b>\${d.ads.impressionsToday}</b>Ad impressions today</div>
+    <div class="stat-box"><b>\${d.ads.rewardedToday}</b>Rewarded ads today</div>\` : ''}\`;
+  showPrizeSplit(d.prizeSplit, d.weeklyPrize);
+}
+
+function showPrizeSplit(split, total) {
+  const elx = $('prizeSplitInfo');
+  if (!elx || !split || !split.length) return;
+  elx.innerHTML = \`<b>Top \${split.length} split (total \u20B9\${total}):</b> \` +
+    split.map((amt, i) => \`#\${i + 1} \u20B9\${amt}\`).join(' \xB7 ');
+}
+
+async function loadAds() {
+  const r = await api('/ads');
+  if (!r.ok) return;
+  const c = r.data.config, s = r.data.stats;
+  $('adsEnabled').checked = !!c.enabled;
+  $('adProviders').value = (c.providers && c.providers.length ? c.providers : [c.provider]).join(',');
+  $('monetagZoneId').value = c.monetagZoneId || '';
+  $('monetagSdkUrl').value = c.monetagSdkUrl || '';
+  $('gigapubProjectId').value = c.gigapubProjectId || '';
+  $('adsgramBlockId').value = c.adsgramBlockId || '';
+  $('adBannerHtml').value = c.bannerHtml || '';
+  $('adRewardTokens').value = c.rewardTokens;
+  $('adRewardMaxPerDay').value = c.rewardMaxPerDay;
+  $('adRewardCooldownSec').value = c.rewardCooldownSec;
+  $('adInterstitialEvery').value = c.interstitialEveryPlays;
+  $('adDoubleMaxTokens').value = c.doubleMaxTokens ?? 30;
+  $('adTaskGoal').value = c.taskGoal ?? 3;
+  $('adTaskBonusTokens').value = c.taskBonusTokens ?? 20;
+  const origin = location.origin;
+  $('postbackUrl').textContent =
+    origin + '/api/ads/postback/monetag?secret=YOUR_LONG_SECRET&ymid={ymid}&reward_event_type={reward_event_type}&estimated_price={estimated_price}';
+  $('postbackState').textContent = r.data.postbackSecretSet
+    ? '\u2705 MONETAG_POSTBACK_SECRET server me set hai \u2014 rewards sirf postback se credit honge (secure mode).'
+    : '\u26A0\uFE0F Postback secret set nahi hai \u2014 abhi rewards client-confirm mode me milenge (daily cap + cooldown ke saath). Zyada safety ke liye .env me MONETAG_POSTBACK_SECRET set karke upar wala URL Monetag dashboard me daalo.';
+  $('adStats').innerHTML = \`
+    <div class="stat-box"><b>\${s.impressions}</b>Banner impressions</div>
+    <div class="stat-box"><b>\${s.clicks}</b>Ad clicks</div>
+    <div class="stat-box"><b>\${s.rewardedShows}</b>Rewarded ad views</div>
+    <div class="stat-box"><b>\${s.interstitialShows}</b>Beech wale ads</div>
+    <div class="stat-box"><b>\${s.attemptsCredited}</b>Rewards diye</div>
+    <div class="stat-box"><b>\${s.rewardedToday}</b>Rewards today</div>
+    <div class="stat-box"><b>$\${Number(s.estimatedRevenueFromPostbacks || 0).toFixed(4)}</b>Network estimated revenue*</div>\`;
+}
+
+async function saveAds() {
+  const body = {
+    enabled: $('adsEnabled').checked,
+    providers: $('adProviders').value,
+    monetagZoneId: $('monetagZoneId').value,
+    monetagSdkUrl: $('monetagSdkUrl').value,
+    gigapubProjectId: $('gigapubProjectId').value,
+    adsgramBlockId: $('adsgramBlockId').value,
+    bannerHtml: $('adBannerHtml').value,
+    rewardTokens: Number($('adRewardTokens').value),
+    rewardMaxPerDay: Number($('adRewardMaxPerDay').value),
+    rewardCooldownSec: Number($('adRewardCooldownSec').value),
+    interstitialEveryPlays: Number($('adInterstitialEvery').value),
+    doubleMaxTokens: Number($('adDoubleMaxTokens').value),
+    taskGoal: Number($('adTaskGoal').value),
+    taskBonusTokens: Number($('adTaskBonusTokens').value),
+  };
+  const r = await api('/ads', { method: 'POST', body });
+  if (r.ok) {
+    $('adsMsg').textContent = r.data.config.rewardedAvailable
+      ? '\u2705 Save ho gaya \u2014 rewarded ads ready hain!'
+      : 'Save ho gaya. Lekin rewarded ad ke liye Monetag Zone+SDK URL ya GigaPub Project ID bhi chahiye.';
+    loadAds(); loadStats();
+  } else {
+    $('adsMsg').textContent = 'Error: ' + (r.data.error || r.status);
+  }
+}
+
+async function loadPayouts() {
+  const r = await api('/payouts?status=pending');
+  if (!r.ok) return;
+  const box = $('payouts');
+  if (!r.data.payouts.length) { box.innerHTML = '<p class="muted">No pending payouts.</p>'; return; }
+  box.innerHTML = '';
+  r.data.payouts.forEach((p) => {
+    const div = document.createElement('div');
+    div.className = 'payout';
+    const name = p.user ? \`\${p.user.first_name || ''} @\${p.user.username || p.user.tg_id}\` : 'week ' + p.week_id;
+    div.innerHTML = \`<b>Week \${p.week_id}</b>\${p.rank ? \` \u2014 Rank #\${p.rank}\` : ''} \u2014 \u20B9\${p.amount} \u2014 \${name}
+      <div class="row2" style="margin-top:6px">
+        <input class="txt" placeholder="Method (UPI/QR/etc)" id="m_\${p.id}">
+        <button class="btn" data-act="paid" data-id="\${p.id}" style="width:auto">Mark Paid</button>
+        <button class="btn ghost" data-act="rejected" data-id="\${p.id}" style="width:auto">Reject</button>
+      </div>\`;
+    box.appendChild(div);
+  });
+  box.querySelectorAll('button[data-act]').forEach((b) => {
+    b.onclick = async () => {
+      const method = $('m_' + b.dataset.id).value;
+      const r2 = await api('/payouts/' + b.dataset.id, { method: 'POST', body: { status: b.dataset.act, method } });
+      if (r2.ok) { toast('Updated'); loadPayouts(); loadStats(); }
+      else toast('Error');
+    };
+  });
+}
+
+function toast(m) { const t = $('broadcastRes'); t.textContent = m; }
+
+async function loadAll() { await loadStats(); await loadPayouts(); await loadAds(); }
+
+$('loginBtn').onclick = login;
+$('refresh').onclick = loadAll;
+$('saveAdsBtn').onclick = saveAds;
+$('setPrize').onclick = async () => {
+  const r = await api('/prize', { method: 'POST', body: { amount: Number($('prize').value) } });
+  if (r.ok) { toast('Weekly prize pool set to \u20B9' + r.data.weeklyPrize + ' (Top 10 me auto-split)'); showPrizeSplit(r.data.prizeSplit, r.data.weeklyPrize); loadStats(); }
+  else toast('Error setting prize');
+};
+$('settle').onclick = async () => {
+  const r = await api('/settle-week', { method: 'POST' });
+  toast(JSON.stringify(r.data));
+  loadAll();
+};
+$('banBtn').onclick = async () => { const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: true } }); toast(r.ok ? 'Banned' : 'Error'); loadStats(); };
+$('unbanBtn').onclick = async () => { const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: false } }); toast(r.ok ? 'Unbanned' : 'Error'); loadStats(); };
+$('sendBroadcast').onclick = async () => {
+  const r = await api('/broadcast', { method: 'POST', body: { text: $('broadcast').value } });
+  if (r.ok) toast(\`Sent: \${r.data.sent}, failed: \${r.data.failed}\`);
+};
+
+// If a token is already stored, try to load the dashboard directly.
+if (TOKEN) { api('/dashboard').then((r) => { if (r.ok) { loadAll(); show(true); } else { TOKEN = ''; localStorage.removeItem('gh_admin_token'); } }); }
+` };
   }
 });
 
@@ -24936,6 +26039,8 @@ CREATE TABLE IF NOT EXISTS payouts (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   week_id    TEXT NOT NULL,
   user_id    INTEGER NOT NULL,
+  rank       INTEGER,
+  tokens     INTEGER,
   amount     INTEGER NOT NULL,
   status     TEXT NOT NULL DEFAULT 'pending',
   method     TEXT,
@@ -24983,12 +26088,40 @@ CREATE TABLE IF NOT EXISTS ad_events (
   type       TEXT NOT NULL, -- impression | click | reward_show | interstitial_show | error
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ad_task_claims (
+  user_id      INTEGER NOT NULL,
+  day          TEXT NOT NULL,
+  milestone    INTEGER NOT NULL DEFAULT 1,
+  bonus_tokens INTEGER NOT NULL,
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (user_id, day, milestone)
+);
 
 CREATE INDEX IF NOT EXISTS idx_plays_week ON plays(week_id);
 CREATE INDEX IF NOT EXISTS idx_plays_user ON plays(user_id);
 CREATE INDEX IF NOT EXISTS idx_ad_attempts_user ON ad_attempts(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_ad_events_created ON ad_events(created_at);
 `);
+    var taskTableSql = db2.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ad_task_claims'").get();
+    if (taskTableSql && !/PRIMARY KEY\s*\([^)]*milestone/.test(taskTableSql.sql || "")) {
+      db2.exec(`
+    ALTER TABLE ad_task_claims RENAME TO ad_task_claims_old;
+    CREATE TABLE ad_task_claims (
+      user_id      INTEGER NOT NULL,
+      day          TEXT NOT NULL,
+      milestone    INTEGER NOT NULL DEFAULT 1,
+      bonus_tokens INTEGER NOT NULL,
+      created_at   INTEGER NOT NULL,
+      PRIMARY KEY (user_id, day, milestone)
+    );
+    INSERT INTO ad_task_claims (user_id, day, milestone, bonus_tokens, created_at)
+      SELECT user_id, day, 1, bonus_tokens, created_at FROM ad_task_claims_old;
+    DROP TABLE ad_task_claims_old;
+  `);
+    }
+    var payoutCols = db2.prepare("PRAGMA table_info(payouts)").all().map((c) => c.name);
+    if (!payoutCols.includes("rank")) db2.exec("ALTER TABLE payouts ADD COLUMN rank INTEGER");
+    if (!payoutCols.includes("tokens")) db2.exec("ALTER TABLE payouts ADD COLUMN tokens INTEGER");
     module2.exports = db2;
   }
 });
@@ -31374,12 +32507,12 @@ var require_lib4 = __commonJS({
       const dest = new URL$1(destination).protocol;
       return orig === dest;
     };
-    function fetch(url, opts) {
-      if (!fetch.Promise) {
+    function fetch2(url, opts) {
+      if (!fetch2.Promise) {
         throw new Error("native promise missing, set fetch.Promise to your favorite alternative");
       }
-      Body.Promise = fetch.Promise;
-      return new fetch.Promise(function(resolve, reject) {
+      Body.Promise = fetch2.Promise;
+      return new fetch2.Promise(function(resolve, reject) {
         const request = new Request(url, opts);
         const options = getNodeRequestOptions(request);
         const send = (options.protocol === "https:" ? https : http).request;
@@ -31450,7 +32583,7 @@ var require_lib4 = __commonJS({
         req.on("response", function(res) {
           clearTimeout(reqTimeout);
           const headers = createHeadersLenient(res.headers);
-          if (fetch.isRedirect(res.statusCode)) {
+          if (fetch2.isRedirect(res.statusCode)) {
             const location = headers.get("Location");
             let locationURL = null;
             try {
@@ -31512,7 +32645,7 @@ var require_lib4 = __commonJS({
                   requestOpts.body = void 0;
                   requestOpts.headers.delete("content-length");
                 }
-                resolve(fetch(new Request(locationURL, requestOpts)));
+                resolve(fetch2(new Request(locationURL, requestOpts)));
                 finalize();
                 return;
             }
@@ -31604,11 +32737,11 @@ var require_lib4 = __commonJS({
         stream.end();
       }
     }
-    fetch.isRedirect = function(code) {
+    fetch2.isRedirect = function(code) {
       return code === 301 || code === 302 || code === 303 || code === 307 || code === 308;
     };
-    fetch.Promise = global.Promise;
-    module2.exports = exports2 = fetch;
+    fetch2.Promise = global.Promise;
+    module2.exports = exports2 = fetch2;
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.default = exports2;
     exports2.Headers = Headers;
@@ -34878,7 +36011,7 @@ var require_quiz = __commonJS({
       name: "Quiz Master",
       type: "skill",
       icon: "\u{1F9E0}",
-      description: "Answer questions correctly. The server holds the answers - clients can never see or fake them.",
+      description: "Sahi jawab do, tokens kamao! \u{1F9E0}",
       config: { questionsPerRound: 5, tokensPerCorrect: 5, scorePerCorrect: 10, roundTtlMs: 5 * 60 * 1e3 },
       // API calls this to give the client a round. Answers are stripped before sending.
       getRound() {
@@ -34918,7 +36051,7 @@ var require_tap = __commonJS({
       name: "Tap Frenzy",
       type: "arcade",
       icon: "\u{1F446}",
-      description: "Tap the button as fast as you can before time runs out.",
+      description: "10 second me sabse zyada tap karo! \u{1F446}",
       config: { durationMs: 1e4, maxTapsPerSec: 12 },
       // No server state needed; the client just reports taps + duration.
       score(payload = {}) {
@@ -34945,7 +36078,7 @@ var require_memory = __commonJS({
       name: "Memory Match",
       type: "skill",
       icon: "\u{1F0CF}",
-      description: "Match all pairs with as few moves and as little time as possible.",
+      description: "Cards milao, moves kam rakho! \u{1F0CF}",
       config: { basePerPair: 100, movePenalty: 2, timePenaltyPerSec: 1, minScore: 10 },
       // payload: { pairs, moves, timeMs }
       score(payload = {}) {
@@ -34966,14 +36099,115 @@ var require_memory = __commonJS({
   }
 });
 
+// games/ludo.js
+var require_ludo = __commonJS({
+  "games/ludo.js"(exports2, module2) {
+    function validRolls(rolls, maxTurns) {
+      return Array.isArray(rolls) && rolls.length >= 1 && rolls.length <= maxTurns && rolls.every((r) => Number.isInteger(r) && r >= 1 && r <= 6);
+    }
+    module2.exports = {
+      id: "ludo",
+      name: "Ludo Sprint",
+      type: "dice",
+      icon: "\u{1F3B2}",
+      description: "Dice ghumao, race jeeto \u2014 CPU se pehle finish!",
+      config: { trackCells: 36, maxTurns: 25, winBonus: 30, tokensCap: 45 },
+      // payload: { playerRolls:[1..6], cpuRolls:[1..6], playerPos, cpuPos }
+      score(payload = {}) {
+        const { playerRolls, cpuRolls, playerPos, cpuPos } = payload;
+        if (!validRolls(playerRolls, this.config.maxTurns) || !validRolls(cpuRolls, this.config.maxTurns)) {
+          throw new Error("invalid dice rolls");
+        }
+        if (Math.abs(playerRolls.length - cpuRolls.length) > 1) throw new Error("turn count mismatch");
+        const track = this.config.trackCells;
+        const realPlayerPos = Math.min(track, playerRolls.reduce((a, b) => a + b, 0));
+        const realCpuPos = Math.min(track, cpuRolls.reduce((a, b) => a + b, 0));
+        if (Number(playerPos) !== realPlayerPos || Number(cpuPos) !== realCpuPos) {
+          throw new Error("position mismatch");
+        }
+        const playerWon = realPlayerPos >= track && realPlayerPos >= realCpuPos;
+        const cpuWon = realCpuPos >= track && !playerWon;
+        const score = realPlayerPos + (playerWon ? this.config.winBonus : 0);
+        const tokens = Math.min(this.config.tokensCap, Math.floor(score / 2));
+        return {
+          score,
+          tokens,
+          detail: { playerPos: realPlayerPos, cpuPos: realCpuPos, turns: playerRolls.length, winner: playerWon ? "player" : cpuWon ? "cpu" : "none" }
+        };
+      }
+    };
+  }
+});
+
+// games/carrom.js
+var require_carrom = __commonJS({
+  "games/carrom.js"(exports2, module2) {
+    module2.exports = {
+      id: "carrom",
+      name: "Carrom Board",
+      type: "skill",
+      icon: "\u{1F94F}",
+      description: "Striker ghumao, coins pocket karo!",
+      config: { coins: 9, maxShots: 10, tokensCap: 40 },
+      // payload: { shotsUsed, coinsPocketed, fouls }
+      score(payload = {}) {
+        const shotsUsed = Number(payload.shotsUsed);
+        const coins = Number(payload.coinsPocketed);
+        const fouls = Number(payload.fouls) || 0;
+        if (!Number.isInteger(shotsUsed) || shotsUsed < 1 || shotsUsed > this.config.maxShots) {
+          throw new Error("invalid shots");
+        }
+        if (!Number.isInteger(coins) || coins < 0 || coins > this.config.coins) {
+          throw new Error("invalid coins");
+        }
+        if (!Number.isInteger(fouls) || fouls < 0 || fouls > shotsUsed) {
+          throw new Error("invalid fouls");
+        }
+        let score = coins * 15 - fouls * 5;
+        if (coins === this.config.coins) score += 25;
+        score = Math.max(0, score);
+        const tokens = Math.min(this.config.tokensCap, Math.floor(score / 3));
+        return { score, tokens, detail: { shotsUsed, coinsPocketed: coins, fouls } };
+      }
+    };
+  }
+});
+
+// games/penalty.js
+var require_penalty = __commonJS({
+  "games/penalty.js"(exports2, module2) {
+    module2.exports = {
+      id: "penalty",
+      name: "Penalty Shootout",
+      type: "timing",
+      icon: "\u26BD",
+      description: "Timing se goal karo \u2014 keeper ko harao!",
+      config: { shots: 5, zones: 6, tokensPerGoal: 6, tokensCap: 30 },
+      // payload: { shots:[zone x5], keeper:[zone x5] }
+      score(payload = {}) {
+        const { shots, keeper } = payload;
+        const ok = (arr) => Array.isArray(arr) && arr.length === this.config.shots && arr.every((z) => Number.isInteger(z) && z >= 0 && z < this.config.zones);
+        if (!ok(shots) || !ok(keeper)) throw new Error("invalid penalty payload");
+        const goals = shots.reduce((g, z, i) => g + (z !== keeper[i] ? 1 : 0), 0);
+        const score = goals * 20;
+        const tokens = Math.min(this.config.tokensCap, goals * this.config.tokensPerGoal);
+        return { score, tokens, detail: { goals, shots: this.config.shots } };
+      }
+    };
+  }
+});
+
 // games/index.js
 var require_games = __commonJS({
   "games/index.js"(exports2, module2) {
     var quiz = require_quiz();
     var tap = require_tap();
     var memory = require_memory();
+    var ludo = require_ludo();
+    var carrom = require_carrom();
+    var penalty = require_penalty();
     var registry = /* @__PURE__ */ new Map();
-    for (const g of [quiz, tap, memory]) registry.set(g.id, g);
+    for (const g of [quiz, tap, memory, ludo, carrom, penalty]) registry.set(g.id, g);
     function listGames() {
       return [...registry.values()].map(({ id, name, type, icon, description }) => ({
         id,
@@ -35146,7 +36380,7 @@ var require_tokens = __commonJS({
       if (user.week_id !== weekId) {
         db2.prepare("UPDATE users SET weekly_tokens = 0, weekly_score = 0, week_id = ? WHERE id = ?").run(weekId, userId);
       }
-      db2.prepare(
+      const playInfo = db2.prepare(
         "INSERT INTO plays (user_id, game_id, score, tokens, week_id, day, created_at) VALUES (?,?,?,?,?,?,?)"
       ).run(userId, gameId, score, tokens, weekId, day, Date.now());
       db2.prepare(
@@ -35159,7 +36393,9 @@ var require_tokens = __commonJS({
        last_active = ?
      WHERE id = ?`
       ).run(tokens, score, tokens, score, Date.now(), userId);
-      return db2.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+      const updated = db2.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+      updated.lastPlayId = playInfo.lastInsertRowid;
+      return updated;
     });
     function recordPlay(tgId, gameId, score, tokens) {
       const row = ensureUserRow({ id: tgId });
@@ -35246,9 +36482,56 @@ var require_leaderboard = __commonJS({
       return rows.map((r, i) => ({ rank: i + 1, ...r }));
     }
     function getRank(tgId, { scope = "alltime", game = "all" } = {}) {
-      const board = getLeaderboard({ scope, game, limit: 1e5 });
-      const idx = board.findIndex((r) => r.tg_id === tgId);
-      return idx >= 0 ? idx + 1 : null;
+      let gameCond = "";
+      const gParams = [];
+      if (game !== "all") {
+        gameCond = "AND p.game_id = ?";
+        gParams.push(game);
+      }
+      if (scope === "weekly") {
+        const weekId = getWeekId();
+        const mine2 = db2.prepare(`
+      SELECT u.id, COUNT(p.id) AS plays, COALESCE(SUM(p.tokens),0) AS t, COALESCE(SUM(p.score),0) AS s
+      FROM users u LEFT JOIN plays p ON p.user_id = u.id AND p.week_id = ? ${gameCond}
+      WHERE u.tg_id = ? AND u.banned = 0 GROUP BY u.id
+    `).get(weekId, ...gParams, tgId);
+        if (!mine2 || mine2.plays === 0) return null;
+        const { c: c2 } = db2.prepare(`
+      SELECT COUNT(*) AS c FROM (
+        SELECT p.user_id, SUM(p.tokens) AS t, SUM(p.score) AS s
+        FROM plays p JOIN users u ON u.id = p.user_id
+        WHERE p.week_id = ? ${gameCond} AND u.banned = 0
+        GROUP BY p.user_id
+      ) WHERE t > ? OR (t = ? AND s > ?) OR (t = ? AND s = ? AND user_id < ?)
+    `).get(weekId, ...gParams, mine2.t, mine2.t, mine2.s, mine2.t, mine2.s, mine2.id);
+        return c2 + 1;
+      }
+      if (game !== "all") {
+        const mine2 = db2.prepare(`
+      SELECT u.id, COUNT(p.id) AS plays, COALESCE(SUM(p.tokens),0) AS t, COALESCE(SUM(p.score),0) AS s
+      FROM users u LEFT JOIN plays p ON p.user_id = u.id ${gameCond}
+      WHERE u.tg_id = ? AND u.banned = 0 GROUP BY u.id
+    `).get(...gParams, tgId);
+        if (!mine2 || mine2.plays === 0) return null;
+        const { c: c2 } = db2.prepare(`
+      SELECT COUNT(*) AS c FROM (
+        SELECT p.user_id, SUM(p.tokens) AS t, SUM(p.score) AS s
+        FROM plays p JOIN users u ON u.id = p.user_id
+        WHERE 1=1 ${gameCond} AND u.banned = 0
+        GROUP BY p.user_id
+      ) WHERE t > ? OR (t = ? AND s > ?) OR (t = ? AND s = ? AND user_id < ?)
+    `).get(...gParams, mine2.t, mine2.t, mine2.s, mine2.t, mine2.s, mine2.id);
+        return c2 + 1;
+      }
+      const mine = db2.prepare(
+        "SELECT id, total_tokens AS t, total_score AS s FROM users WHERE tg_id = ? AND banned = 0"
+      ).get(tgId);
+      if (!mine) return null;
+      const { c } = db2.prepare(`
+    SELECT COUNT(*) AS c FROM users WHERE banned = 0 AND (
+      total_tokens > ? OR (total_tokens = ? AND total_score > ?) OR (total_tokens = ? AND total_score = ? AND id < ?))
+  `).get(mine.t, mine.t, mine.s, mine.t, mine.s, mine.id);
+      return c + 1;
     }
     module2.exports = { getLeaderboard, getRank };
   }
@@ -35261,6 +36544,18 @@ var require_weekly = __commonJS({
     var cfg2 = require_config();
     var { getWeekId } = require_telegram2();
     var notify = require_notify();
+    var PRIZE_WINNERS = 10;
+    var PRIZE_SPLIT_PERCENT = [30, 20, 13, 10, 7, 6, 5, 4, 3, 2];
+    function getPrizeSplit(totalAmount) {
+      const total = Math.max(0, Math.round(Number(totalAmount) || 0));
+      const amounts = PRIZE_SPLIT_PERCENT.map((p) => Math.floor(total * p / 100));
+      let remainder = total - amounts.reduce((a, b) => a + b, 0);
+      for (let i = 0; remainder > 0; i = (i + 1) % amounts.length) {
+        amounts[i] += 1;
+        remainder -= 1;
+      }
+      return amounts;
+    }
     function getWeeklyPrize() {
       const row = db2.prepare("SELECT value FROM settings WHERE key='weekly_prize'").get();
       if (row) return Number(row.value);
@@ -35268,7 +36563,7 @@ var require_weekly = __commonJS({
       return cfg2.WEEKLY_PRIZE_DEFAULT;
     }
     function setWeeklyPrize(amount) {
-      const amt = Number(amount) || 0;
+      const amt = Math.max(0, Math.round(Number(amount) || 0));
       db2.prepare(`INSERT INTO settings (key, value) VALUES ('weekly_prize', ?)
               ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(amt));
       return amt;
@@ -35279,6 +36574,7 @@ var require_weekly = __commonJS({
         return { skipped: true, reason: "already settled", weekId: prev };
       }
       const amount = getWeeklyPrize();
+      const split = getPrizeSplit(amount);
       const rows = db2.prepare(`
     SELECT p.user_id,
            COUNT(*) AS plays,
@@ -35289,29 +36585,59 @@ var require_weekly = __commonJS({
     GROUP BY p.user_id
     HAVING COUNT(*) >= ?
     ORDER BY SUM(p.tokens) DESC, SUM(p.score) DESC
-    LIMIT 1
-  `).all(prev, cfg2.MIN_PLAYS_FOR_PRIZE);
+    LIMIT ?
+  `).all(prev, cfg2.MIN_PLAYS_FOR_PRIZE, PRIZE_WINNERS);
       if (!rows.length) {
-        db2.prepare(`INSERT INTO payouts (week_id, user_id, amount, status, note, created_at)
-                VALUES (?, 0, 0, 'skipped', 'no eligible players', ?)`).run(prev, Date.now());
-        return { weekId: prev, winner: null, reason: "no eligible players" };
+        db2.prepare(`INSERT INTO payouts (week_id, user_id, rank, tokens, amount, status, note, created_at)
+                VALUES (?, 0, NULL, 0, 0, 'skipped', 'no eligible players', ?)`).run(prev, Date.now());
+        return { weekId: prev, winners: [], reason: "no eligible players" };
       }
-      const winner = rows[0];
-      const info = db2.prepare(
-        `INSERT INTO payouts (week_id, user_id, amount, status, created_at)
-     VALUES (?,?,?,'pending',?)`
-      ).run(prev, winner.user_id, amount, Date.now());
-      const user = db2.prepare("SELECT tg_id, first_name FROM users WHERE id = ?").get(winner.user_id);
-      if (user) {
-        notify.notifyUser(
-          user.tg_id,
-          `\u{1F3C6} Congrats ${user.first_name || ""}! You topped week ${prev} with ${winner.tokens} tokens.
-Prize: \u20B9${amount}. Our team will reach out for payout.`
+      const insertPayout = db2.prepare(
+        `INSERT INTO payouts (week_id, user_id, rank, tokens, amount, status, created_at)
+     VALUES (?,?,?,?,?,'pending',?)`
+      );
+      const createPayouts = db2.transaction((winners2) => {
+        return winners2.map(
+          (w) => insertPayout.run(prev, w.user_id, w.rank, w.tokens, w.amount, Date.now()).lastInsertRowid
         );
-      }
-      return { weekId: prev, winner: { ...winner, tg_id: user?.tg_id }, amount, payoutId: info.lastInsertRowid };
+      });
+      const winners = rows.map((r, i) => ({
+        rank: i + 1,
+        user_id: r.user_id,
+        plays: r.plays,
+        tokens: r.tokens,
+        score: r.score,
+        amount: split[i] || 0
+      }));
+      const payoutIds = createPayouts(winners);
+      winners.forEach((w, i) => {
+        w.payoutId = payoutIds[i];
+        const user = db2.prepare("SELECT tg_id, first_name FROM users WHERE id = ?").get(w.user_id);
+        w.tg_id = user?.tg_id;
+        w.first_name = user?.first_name;
+        if (user) {
+          notify.notifyUser(
+            user.tg_id,
+            `\u{1F3C6} Congrats ${user.first_name || ""}! You finished #${w.rank} this week with ${w.tokens} tokens.
+Prize: \u20B9${w.amount} (Weekly pool \u20B9${amount} shared by Top 10).
+Please reply to this bot with your UPI ID (GPay/PhonePe) \u2014 our team will send your prize.`
+          );
+        }
+      });
+      const totalPayable = winners.reduce((s, w) => s + w.amount, 0);
+      return {
+        weekId: prev,
+        winners,
+        // Backwards-compatible single-winner fields (rank #1):
+        winner: winners[0] ? { ...winners[0], tg_id: winners[0].tg_id } : null,
+        amount,
+        prizeSplit: split,
+        totalPayable,
+        unpaidRemainder: amount - totalPayable,
+        payoutId: payoutIds[0]
+      };
     }
-    module2.exports = { getWeeklyPrize, setWeeklyPrize, settlePreviousWeek };
+    module2.exports = { getWeeklyPrize, setWeeklyPrize, settlePreviousWeek, getPrizeSplit, PRIZE_WINNERS, PRIZE_SPLIT_PERCENT };
   }
 });
 
@@ -35375,7 +36701,10 @@ var require_ads = __commonJS({
         rewardTokens: Math.max(0, Math.round(numSetting("ad_reward_tokens", cfg2.AD_REWARD_TOKENS))),
         rewardMaxPerDay: Math.max(0, Math.round(numSetting("ad_reward_max_per_day", cfg2.AD_REWARD_MAX_PER_DAY))),
         rewardCooldownSec: Math.max(0, Math.round(numSetting("ad_reward_cooldown_sec", cfg2.AD_REWARD_COOLDOWN_SEC))),
-        interstitialEveryPlays: Math.max(0, Math.round(numSetting("ad_interstitial_every_plays", cfg2.AD_INTERSTITIAL_EVERY_PLAYS)))
+        interstitialEveryPlays: Math.max(0, Math.round(numSetting("ad_interstitial_every_plays", cfg2.AD_INTERSTITIAL_EVERY_PLAYS))),
+        doubleMaxTokens: Math.max(0, Math.round(numSetting("ad_double_max_tokens", cfg2.AD_DOUBLE_MAX_TOKENS))),
+        taskGoal: Math.max(0, Math.round(numSetting("ad_task_goal", cfg2.AD_TASK_GOAL))),
+        taskBonusTokens: Math.max(0, Math.round(numSetting("ad_task_bonus_tokens", cfg2.AD_TASK_BONUS_TOKENS)))
       };
     }
     function clampInt(v, fallback, min, max) {
@@ -35403,6 +36732,9 @@ var require_ads = __commonJS({
       if (input.rewardMaxPerDay !== void 0) setSetting("ad_reward_max_per_day", clampInt(input.rewardMaxPerDay, cur.rewardMaxPerDay, 0, 1e3));
       if (input.rewardCooldownSec !== void 0) setSetting("ad_reward_cooldown_sec", clampInt(input.rewardCooldownSec, cur.rewardCooldownSec, 0, 86400));
       if (input.interstitialEveryPlays !== void 0) setSetting("ad_interstitial_every_plays", clampInt(input.interstitialEveryPlays, cur.interstitialEveryPlays, 0, 100));
+      if (input.doubleMaxTokens !== void 0) setSetting("ad_double_max_tokens", clampInt(input.doubleMaxTokens, cur.doubleMaxTokens, 0, 1e3));
+      if (input.taskGoal !== void 0) setSetting("ad_task_goal", clampInt(input.taskGoal, cur.taskGoal, 0, 100));
+      if (input.taskBonusTokens !== void 0) setSetting("ad_task_bonus_tokens", clampInt(input.taskBonusTokens, cur.taskBonusTokens, 0, 1e5));
       return getAdConfig();
     }
     function adsError(message, status = 400, extra = {}) {
@@ -35416,6 +36748,21 @@ var require_ads = __commonJS({
       if (!adCfg.enabled || !adCfg.rewardedAvailable) throw adsError("ads_not_configured", 400);
       const user = tokensSvc.ensureUserRow({ id: tgId });
       if (user.banned) throw adsError("user banned", 403);
+      const placementStr = String(placement || "rewarded_bonus").slice(0, 64);
+      let attemptTokens = adCfg.rewardTokens;
+      if (placementStr.startsWith("double:")) {
+        const playId = Number(placementStr.slice("double:".length));
+        if (!Number.isInteger(playId) || playId <= 0) throw adsError("invalid_double_play", 400);
+        const play = db2.prepare("SELECT * FROM plays WHERE id = ? AND user_id = ?").get(playId, user.id);
+        if (!play) throw adsError("play_not_found", 404);
+        if (Date.now() - play.created_at > ATTEMPT_TTL_MS) throw adsError("double_expired", 400);
+        const dup = db2.prepare(
+          "SELECT 1 FROM ad_attempts WHERE user_id = ? AND placement = ? AND status IN ('pending','credited')"
+        ).get(user.id, placementStr);
+        if (dup) throw adsError("already_doubled", 400);
+        attemptTokens = Math.min(play.tokens, adCfg.doubleMaxTokens);
+        if (attemptTokens <= 0) throw adsError("no_double_tokens", 400);
+      }
       const now = Date.now();
       const dayStart = (/* @__PURE__ */ new Date(getDayId() + "T00:00:00Z")).getTime();
       const lastCredited = db2.prepare(
@@ -35435,11 +36782,11 @@ var require_ads = __commonJS({
       db2.prepare(
         `INSERT INTO ad_attempts (ymid, user_id, tg_id, provider, placement, status, tokens, created_at)
      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`
-      ).run(ymid, user.id, tgId, adCfg.provider, String(placement).slice(0, 64), adCfg.rewardTokens, now);
+      ).run(ymid, user.id, tgId, adCfg.provider, placementStr, attemptTokens, now);
       return {
         ymid,
         provider: adCfg.provider,
-        rewardTokens: adCfg.rewardTokens,
+        rewardTokens: attemptTokens,
         postbackRequired: adCfg.postbackRequired
       };
     }
@@ -35482,6 +36829,66 @@ var require_ads = __commonJS({
       const attempt = db2.prepare("SELECT * FROM ad_attempts WHERE ymid = ?").get(ymid);
       if (!attempt || attempt.tg_id !== tgId) throw adsError("attempt_not_found", 404);
       return { status: attempt.status, tokens: attempt.tokens, credited: attempt.status === "credited" };
+    }
+    function watchedToday(userId) {
+      const dayStart = (/* @__PURE__ */ new Date(getDayId() + "T00:00:00Z")).getTime();
+      return db2.prepare(
+        `SELECT COUNT(*) c FROM ad_attempts
+     WHERE user_id = ? AND status = 'credited' AND credited_at >= ?`
+      ).get(userId, dayStart).c;
+    }
+    function getAdTaskStatus(tgId) {
+      const adCfg = getAdConfig();
+      const user = tokensSvc.ensureUserRow({ id: tgId });
+      const day = getDayId();
+      const watched = watchedToday(user.id);
+      const claimedCount = db2.prepare(
+        "SELECT COUNT(*) c FROM ad_task_claims WHERE user_id = ? AND day = ?"
+      ).get(user.id, day).c;
+      const goal = adCfg.taskGoal;
+      const unlocked = goal > 0 ? Math.floor(watched / goal) : 0;
+      const nextGoal = goal > 0 ? (claimedCount + 1) * goal : 0;
+      return {
+        watchedToday: watched,
+        goal,
+        // ads per milestone
+        bonusTokens: adCfg.taskBonusTokens,
+        // per milestone claim
+        claimedCount,
+        claimed: claimedCount > 0,
+        canClaim: goal > 0 && unlocked > claimedCount,
+        nextGoal,
+        remaining: goal > 0 ? Math.max(0, nextGoal - watched) : 0,
+        progressInStep: goal > 0 ? watched % goal : 0
+      };
+    }
+    var claimAdTaskTx = db2.transaction((userId, day, goal, bonusTokens) => {
+      const watched = watchedToday(userId);
+      const claimedCount = db2.prepare(
+        "SELECT COUNT(*) c FROM ad_task_claims WHERE user_id = ? AND day = ?"
+      ).get(userId, day).c;
+      const unlocked = goal > 0 ? Math.floor(watched / goal) : 0;
+      if (unlocked <= claimedCount) {
+        return { claimed: false, alreadyClaimed: claimedCount > 0, tokens: 0, watchedToday: watched, claimedCount };
+      }
+      const milestone = claimedCount + 1;
+      db2.prepare(
+        "INSERT INTO ad_task_claims (user_id, day, milestone, bonus_tokens, created_at) VALUES (?,?,?,?,?)"
+      ).run(userId, day, milestone, bonusTokens, Date.now());
+      db2.prepare("UPDATE users SET total_tokens = total_tokens + ?, last_active = ? WHERE id = ?").run(bonusTokens, Date.now(), userId);
+      return { claimed: true, alreadyClaimed: false, tokens: bonusTokens, watchedToday: watched, milestone, claimedCount: milestone };
+    });
+    function claimAdTask(tgId) {
+      const adCfg = getAdConfig();
+      if (!adCfg.enabled || !adCfg.rewardedAvailable) throw adsError("ads_not_configured", 400);
+      const user = tokensSvc.ensureUserRow({ id: tgId });
+      if (user.banned) throw adsError("user banned", 403);
+      const status = getAdTaskStatus(tgId);
+      if (!status.canClaim) {
+        throw adsError("task_not_completed", 400, { watchedToday: status.watchedToday, goal: status.nextGoal });
+      }
+      const r = claimAdTaskTx(user.id, getDayId(), adCfg.taskGoal, adCfg.taskBonusTokens);
+      return { ...r, goal: adCfg.taskGoal, bonusTokens: adCfg.taskBonusTokens };
     }
     function handleMonetagPostback(query = {}) {
       const secret = cfg2.MONETAG_POSTBACK_SECRET;
@@ -35536,6 +36943,7 @@ var require_ads = __commonJS({
         attemptsCredited: credited,
         impressionsToday: countWhere("SELECT COUNT(*) c FROM ad_events WHERE type = 'impression' AND created_at >= ?", dayStart),
         rewardedToday: countWhere("SELECT COUNT(*) c FROM ad_attempts WHERE status = 'credited' AND credited_at >= ?", dayStart),
+        taskClaimsToday: countWhere("SELECT COUNT(*) c FROM ad_task_claims WHERE created_at >= ?", dayStart),
         // Sum of Monetag estimated_price from postbacks (USD as reported by the network).
         estimatedRevenueFromPostbacks: estRevenue
       };
@@ -35548,6 +36956,8 @@ var require_ads = __commonJS({
       creditAttempt,
       getAttemptStatus,
       handleMonetagPostback,
+      getAdTaskStatus,
+      claimAdTask,
       recordEvent,
       getAdStats
     };
@@ -39716,7 +41126,7 @@ var require_rateLimit = __commonJS({
     var hits = /* @__PURE__ */ new Map();
     function rateLimit({ max = 30, windowMs = 6e4 } = {}) {
       return (req, res, next) => {
-        const id = req.tgId || req.ip;
+        const id = (req.tgId || req.ip) + ":" + req.method + ":" + (req.baseUrl || "") + req.path;
         const now = Date.now();
         const arr = (hits.get(id) || []).filter((t) => now - t < windowMs);
         if (arr.length >= max) return res.status(429).json({ error: "too_many_requests" });
@@ -39739,7 +41149,7 @@ var require_api = __commonJS({
     var tokens = require_tokens();
     var referral = require_referral();
     var leaderboard = require_leaderboard();
-    var weekly2 = require_weekly();
+    var weekly = require_weekly();
     var ads = require_ads();
     var games = require_games();
     var auth = require_auth();
@@ -39765,7 +41175,9 @@ var require_api = __commonJS({
       res.json({
         requireChannel: cfg2.REQUIRE_CHANNEL,
         channel: cfg2.CHANNEL_USERNAME ? "@" + cfg2.CHANNEL_USERNAME : null,
-        weeklyPrize: weekly2.getWeeklyPrize(),
+        weeklyPrize: weekly.getWeeklyPrize(),
+        prizeWinners: weekly.PRIZE_WINNERS,
+        prizeSplit: weekly.getPrizeSplit(weekly.getWeeklyPrize()),
         games: games.listGames(),
         ads: ads.getAdConfig(),
         dev: DEV
@@ -39834,6 +41246,20 @@ var require_api = __commonJS({
         res.status(e.status || 400).json({ error: e.message });
       }
     });
+    router.get("/ads/task", (req, res) => {
+      try {
+        res.json(ads.getAdTaskStatus(req.tgId));
+      } catch (e) {
+        res.status(e.status || 400).json({ error: e.message });
+      }
+    });
+    router.post("/ads/task/claim", rateLimit({ max: 10, windowMs: 6e4 }), (req, res) => {
+      try {
+        res.json(ads.claimAdTask(req.tgId));
+      } catch (e) {
+        res.status(e.status || 400).json({ error: e.message, watchedToday: e.watchedToday, goal: e.goal });
+      }
+    });
     router.post("/game/:id/round", (req, res) => {
       try {
         const data = games.getRound(req.params.id);
@@ -39856,6 +41282,7 @@ var require_api = __commonJS({
       const updated = tokens.recordPlay(req.tgId, gameId, result.score, result.tokens);
       res.json({
         ok: true,
+        playId: updated.lastPlayId || null,
         score: result.score,
         tokens: result.tokens,
         detail: result.detail,
@@ -39886,7 +41313,9 @@ var require_api = __commonJS({
         rankAlltime: leaderboard.getRank(row.tg_id, { scope: "alltime" }),
         rankWeekly: leaderboard.getRank(row.tg_id, { scope: "weekly" }),
         referralLink: refLink,
-        weeklyPrize: weekly2.getWeeklyPrize()
+        weeklyPrize: weekly.getWeeklyPrize(),
+        prizeWinners: weekly.PRIZE_WINNERS,
+        prizeSplit: weekly.getPrizeSplit(weekly.getWeeklyPrize())
       });
     });
     module2.exports = router;
@@ -39900,7 +41329,7 @@ var require_admin = __commonJS({
     var cfg2 = require_config();
     var db2 = require_database();
     var auth = require_auth();
-    var weekly2 = require_weekly();
+    var weekly = require_weekly();
     var ads = require_ads();
     var leaderboard = require_leaderboard();
     var notify = require_notify();
@@ -39931,7 +41360,9 @@ var require_admin = __commonJS({
         newToday,
         tokensDist,
         payouts: { pending, pendingAmt, paid },
-        weeklyPrize: weekly2.getWeeklyPrize(),
+        weeklyPrize: weekly.getWeeklyPrize(),
+        prizeWinners: weekly.PRIZE_WINNERS,
+        prizeSplit: weekly.getPrizeSplit(weekly.getWeeklyPrize()),
         ads: ads.getAdStats()
       });
     });
@@ -39942,6 +41373,7 @@ var require_admin = __commonJS({
         const u = db2.prepare("SELECT tg_id, first_name, username FROM users WHERE id=?").get(p.user_id);
         return { ...p, user: u || null };
       });
+      enriched.sort((a, b) => String(b.week_id).localeCompare(String(a.week_id)) || (a.rank || 999) - (b.rank || 999) || b.created_at - a.created_at);
       res.json({ payouts: enriched });
     });
     router.post("/payouts/:id", async (req, res) => {
@@ -39956,15 +41388,15 @@ var require_admin = __commonJS({
         if (u) {
           await notify.notifyUser(
             u.tg_id,
-            `\u2705 Your week ${payout.week_id} prize of \u20B9${payout.amount} has been paid!${method ? " Method: " + method : ""}${note ? "\nNote: " + note : ""}`
+            `\u2705 Your week ${payout.week_id} prize of \u20B9${payout.amount}${payout.rank ? ` (Rank #${payout.rank})` : ""} has been paid!${method ? " Method: " + method : ""}${note ? "\nNote: " + note : ""}`
           );
         }
       }
       res.json({ ok: true });
     });
     router.post("/prize", (req, res) => {
-      const amt = weekly2.setWeeklyPrize(req.body?.amount);
-      res.json({ weeklyPrize: amt });
+      const amt = weekly.setWeeklyPrize(req.body?.amount);
+      res.json({ weeklyPrize: amt, prizeWinners: weekly.PRIZE_WINNERS, prizeSplit: weekly.getPrizeSplit(amt) });
     });
     router.post("/ban", (req, res) => {
       const tgId = Number(req.body?.tgId);
@@ -39974,7 +41406,7 @@ var require_admin = __commonJS({
     });
     router.post("/settle-week", (req, res) => {
       try {
-        const r = weekly2.settlePreviousWeek();
+        const r = weekly.settlePreviousWeek();
         res.json(r);
       } catch (e) {
         res.status(500).json({ error: e.message });
@@ -40008,455 +41440,12 @@ var require_admin = __commonJS({
   }
 });
 
-// embedded-assets.js
-var require_embedded_assets = __commonJS({
-  "embedded-assets.js"(exports2, module2) {
-    module2.exports = { "/": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div id="loader" class="loader">Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand">\u{1F3AE} Game Hub</div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">Tokens</span></div>\n      <div class="stat"><span class="stat-val" id="weeklyTokens">0</span><span class="stat-lbl">This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play">\u{1F3AE}<span>Play</span></button>\n    <button class="nav-btn" data-screen="board">\u{1F3C6}<span>Board</span></button>\n    <button class="nav-btn" data-screen="profile">\u{1F464}<span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/index.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div id="loader" class="loader">Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand">\u{1F3AE} Game Hub</div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">Tokens</span></div>\n      <div class="stat"><span class="stat-val" id="weeklyTokens">0</span><span class="stat-lbl">This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play">\u{1F3AE}<span>Play</span></button>\n    <button class="nav-btn" data-screen="board">\u{1F3C6}<span>Board</span></button>\n    <button class="nav-btn" data-screen="profile">\u{1F464}<span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/admin": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Game Hub \u2014 Admin</title>\n  <link rel="stylesheet" href="/css/styles.css" />\n  <style>\n    body { padding: 16px; }\n    .panel { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }\n    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n    .stat-box { background: rgba(255,255,255,.05); border-radius: 10px; padding: 12px; }\n    .stat-box b { font-size: 20px; color: var(--accent); display: block; }\n    .payout { border-bottom: 1px solid rgba(255,255,255,.08); padding: 10px 0; }\n    .row2 { display: flex; gap: 8px; }\n    .row2 .btn { margin-top: 0; }\n    h2 { margin: 0 0 10px; font-size: 16px; }\n    .muted { color: var(--hint); font-size: 13px; }\n    .login { max-width: 360px; margin: 60px auto; }\n    label.f { display: block; font-size: 13px; color: var(--hint); margin-top: 10px; }\n    select.txt { appearance: none; }\n    pre.hint {\n      background: rgba(255,255,255,.05); border-radius: 8px; padding: 10px;\n      font-size: 11px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;\n    }\n    .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }\n  </style>\n</head>\n<body>\n  <div id="login" class="login panel">\n    <h2>\u{1F510} Admin Login</h2>\n    <input class="txt" id="secret" type="password" placeholder="Admin password" />\n    <button class="btn" id="loginBtn">Login</button>\n    <p class="muted" id="loginErr"></p>\n  </div>\n\n  <div id="app" class="hidden">\n    <h2>\u{1F3AE} Game Hub Admin</h2>\n\n    <div class="panel">\n      <h2>Dashboard</h2>\n      <div class="stat-grid" id="stats"></div>\n      <button class="btn ghost" id="refresh">Refresh</button>\n    </div>\n\n    <div class="panel">\n      <h2>Weekly Prize</h2>\n      <div class="row2">\n        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />\n        <button class="btn" id="setPrize" style="width:auto">Set</button>\n      </div>\n      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>\n    </div>\n\n    <div class="panel">\n      <h2>\u{1F4B0} Ads Settings (Income)</h2>\n      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao\n      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>\n\n      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>\n\n      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>\n      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">\n      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).\n      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>\n\n      <label class="f">Monetag Zone ID (main zone, digits)</label>\n      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">\n      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>\n      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">\n      <label class="f">GigaPub Project ID</label>\n      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">\n      <label class="f">Adsgram Block ID (Reward block)</label>\n      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">\n\n      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>\n      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>\n\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Ad dekhne par bonus tokens</label>\n          <input class="txt" id="adRewardTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Roz max ads per user</label>\n          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Do ads ke beech wait (seconds)</label>\n          <input class="txt" id="adRewardCooldownSec" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Har kitne games ke baad beech wala ad</label>\n          <input class="txt" id="adInterstitialEvery" type="number" min="0">\n        </div>\n      </div>\n\n      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>\n      <p class="muted" id="adsMsg"></p>\n\n      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>\n      <pre class="hint" id="postbackUrl">\u2026</pre>\n      <p class="muted" id="postbackState"></p>\n\n      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>\n      <div class="stat-grid" id="adStats"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Pending Payouts</h2>\n      <div id="payouts"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Ban / Unban user</h2>\n      <div class="row2">\n        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />\n        <button class="btn" id="banBtn" style="width:auto">Ban</button>\n        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>\n      </div>\n    </div>\n\n    <div class="panel">\n      <h2>Broadcast</h2>\n      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>\n      <button class="btn" id="sendBroadcast">Send to all</button>\n      <p class="muted" id="broadcastRes"></p>\n    </div>\n  </div>\n\n  <script src="/js/admin.js"></script>\n</body>\n</html>\n', "/admin.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Game Hub \u2014 Admin</title>\n  <link rel="stylesheet" href="/css/styles.css" />\n  <style>\n    body { padding: 16px; }\n    .panel { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }\n    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n    .stat-box { background: rgba(255,255,255,.05); border-radius: 10px; padding: 12px; }\n    .stat-box b { font-size: 20px; color: var(--accent); display: block; }\n    .payout { border-bottom: 1px solid rgba(255,255,255,.08); padding: 10px 0; }\n    .row2 { display: flex; gap: 8px; }\n    .row2 .btn { margin-top: 0; }\n    h2 { margin: 0 0 10px; font-size: 16px; }\n    .muted { color: var(--hint); font-size: 13px; }\n    .login { max-width: 360px; margin: 60px auto; }\n    label.f { display: block; font-size: 13px; color: var(--hint); margin-top: 10px; }\n    select.txt { appearance: none; }\n    pre.hint {\n      background: rgba(255,255,255,.05); border-radius: 8px; padding: 10px;\n      font-size: 11px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;\n    }\n    .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }\n  </style>\n</head>\n<body>\n  <div id="login" class="login panel">\n    <h2>\u{1F510} Admin Login</h2>\n    <input class="txt" id="secret" type="password" placeholder="Admin password" />\n    <button class="btn" id="loginBtn">Login</button>\n    <p class="muted" id="loginErr"></p>\n  </div>\n\n  <div id="app" class="hidden">\n    <h2>\u{1F3AE} Game Hub Admin</h2>\n\n    <div class="panel">\n      <h2>Dashboard</h2>\n      <div class="stat-grid" id="stats"></div>\n      <button class="btn ghost" id="refresh">Refresh</button>\n    </div>\n\n    <div class="panel">\n      <h2>Weekly Prize</h2>\n      <div class="row2">\n        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />\n        <button class="btn" id="setPrize" style="width:auto">Set</button>\n      </div>\n      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>\n    </div>\n\n    <div class="panel">\n      <h2>\u{1F4B0} Ads Settings (Income)</h2>\n      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao\n      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>\n\n      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>\n\n      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>\n      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">\n      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).\n      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>\n\n      <label class="f">Monetag Zone ID (main zone, digits)</label>\n      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">\n      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>\n      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">\n      <label class="f">GigaPub Project ID</label>\n      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">\n      <label class="f">Adsgram Block ID (Reward block)</label>\n      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">\n\n      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>\n      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>\n\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Ad dekhne par bonus tokens</label>\n          <input class="txt" id="adRewardTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Roz max ads per user</label>\n          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Do ads ke beech wait (seconds)</label>\n          <input class="txt" id="adRewardCooldownSec" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Har kitne games ke baad beech wala ad</label>\n          <input class="txt" id="adInterstitialEvery" type="number" min="0">\n        </div>\n      </div>\n\n      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>\n      <p class="muted" id="adsMsg"></p>\n\n      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>\n      <pre class="hint" id="postbackUrl">\u2026</pre>\n      <p class="muted" id="postbackState"></p>\n\n      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>\n      <div class="stat-grid" id="adStats"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Pending Payouts</h2>\n      <div id="payouts"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Ban / Unban user</h2>\n      <div class="row2">\n        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />\n        <button class="btn" id="banBtn" style="width:auto">Ban</button>\n        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>\n      </div>\n    </div>\n\n    <div class="panel">\n      <h2>Broadcast</h2>\n      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>\n      <button class="btn" id="sendBroadcast">Send to all</button>\n      <p class="muted" id="broadcastRes"></p>\n    </div>\n  </div>\n\n  <script src="/js/admin.js"></script>\n</body>\n</html>\n', "/css/styles.css": ':root {\n  --bg: var(--tg-theme-bg-color, #0f1220);\n  --card: var(--tg-theme-secondary-bg-color, #1a1f33);\n  --text: var(--tg-theme-text-color, #f3f4f8);\n  --hint: var(--tg-theme-hint-color, #9aa0b5);\n  --accent: var(--tg-theme-button-color, #4f7cff);\n  --accent-text: var(--tg-theme-button-text-color, #ffffff);\n  --danger: #ff5a6a;\n  --ok: #36d399;\n}\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\nbody {\n  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;\n  background: var(--bg); color: var(--text); padding-bottom: 76px;\n}\n.hidden { display: none !important; }\n.loader { padding: 40px; text-align: center; color: var(--hint); }\n\n.header {\n  display: flex; align-items: center; justify-content: space-between;\n  padding: 14px 16px; position: sticky; top: 0; background: var(--bg); z-index: 5;\n  border-bottom: 1px solid rgba(255,255,255,.06);\n}\n.brand { font-weight: 700; font-size: 18px; }\n.stats { display: flex; gap: 14px; }\n.stat { text-align: center; }\n.stat-val { display: block; font-weight: 700; font-size: 16px; color: var(--accent); }\n.stat-lbl { font-size: 11px; color: var(--hint); }\n\n.main { padding: 14px; }\n.screen { animation: fade .2s ease; }\n@keyframes fade { from { opacity: 0; } to { opacity: 1; } }\n\n.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }\n.card {\n  background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 12px;\n}\n.game-card {\n  background: var(--card); border-radius: 14px; padding: 16px; cursor: pointer;\n  transition: transform .08s ease; text-align: center;\n}\n.game-card:active { transform: scale(.97); }\n.game-card .ico { font-size: 32px; }\n.game-card .name { font-weight: 700; margin-top: 6px; }\n.game-card .desc { font-size: 12px; color: var(--hint); margin-top: 4px; }\n\n.btn {\n  display: inline-block; background: var(--accent); color: var(--accent-text);\n  border: none; border-radius: 12px; padding: 12px 18px; font-size: 15px; font-weight: 600;\n  cursor: pointer; width: 100%; margin-top: 10px;\n}\n.btn:disabled { opacity: .5; }\n.btn.ghost { background: transparent; border: 1px solid var(--accent); color: var(--accent); }\n\n.tabs { display: flex; gap: 8px; margin-bottom: 12px; }\n.tab {\n  flex: 1; padding: 10px; border-radius: 10px; border: none; background: var(--card);\n  color: var(--hint); font-weight: 600; cursor: pointer;\n}\n.tab.active { background: var(--accent); color: var(--accent-text); }\n\n.board .row {\n  display: flex; align-items: center; gap: 12px; padding: 12px;\n  background: var(--card); border-radius: 12px; margin-bottom: 8px;\n}\n.board .rk { width: 30px; font-weight: 700; color: var(--accent); text-align: center; }\n.board .nm { flex: 1; }\n.board .nm small { color: var(--hint); display: block; font-size: 12px; }\n.board .tk { font-weight: 700; }\n\n.join {\n  border: 1px solid var(--accent); text-align: center;\n}\n.join a { color: var(--accent); font-weight: 700; text-decoration: none; }\n\n.nav {\n  position: fixed; bottom: 0; left: 0; right: 0; display: flex;\n  background: var(--bg); border-top: 1px solid rgba(255,255,255,.08); z-index: 5;\n}\n.nav-btn {\n  flex: 1; background: none; border: none; color: var(--hint); padding: 10px;\n  font-size: 12px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;\n}\n.nav-btn.active { color: var(--accent); font-weight: 700; }\n\n.toast {\n  position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%);\n  background: var(--card); padding: 12px 18px; border-radius: 12px; z-index: 20;\n  box-shadow: 0 6px 20px rgba(0,0,0,.4); max-width: 90%; text-align: center;\n}\n\n/* Quiz */\n.q { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 12px; }\n.q .qt { font-weight: 600; margin-bottom: 10px; }\n.opt {\n  display: block; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.05);\n  margin-bottom: 8px; cursor: pointer; border: 2px solid transparent;\n}\n.opt.sel { border-color: var(--accent); background: rgba(79,124,255,.15); }\n\n/* Tap */\n.tap-btn {\n  width: 200px; height: 200px; border-radius: 50%; background: var(--accent); color: var(--accent-text);\n  font-size: 22px; font-weight: 700; border: none; margin: 30px auto; display: block; cursor: pointer;\n}\n.tap-btn:active { transform: scale(.95); }\n.timer { text-align: center; font-size: 40px; font-weight: 700; }\n.tapcount { text-align: center; font-size: 28px; color: var(--accent); }\n\n/* Memory */\n.mem-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; max-width: 360px; margin: 0 auto; }\n.mem-card {\n  aspect-ratio: 1; background: var(--accent); color: var(--accent-text);\n  border-radius: 10px; display: flex; align-items: center; justify-content: center;\n  font-size: 26px; cursor: pointer; user-select: none; transition: transform .15s;\n}\n.mem-card.flip { background: var(--card); color: var(--text); border: 1px solid rgba(255,255,255,.15); }\n.mem-card.done { visibility: hidden; }\n\n.result {\n  text-align: center; background: var(--card); border-radius: 14px; padding: 20px; margin-top: 10px;\n}\n.result .big { font-size: 32px; font-weight: 800; color: var(--ok); }\n.back { margin-top: 14px; }\ninput.txt {\n  width: 100%; padding: 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.15);\n  background: rgba(255,255,255,.05); color: var(--text); margin-top: 8px;\n}\n\n/* Ads */\n.ad-reward { border: 1px solid var(--accent); text-align: center; }\n.ad-title { font-weight: 700; font-size: 16px; margin-bottom: 6px; }\n.ad-sub { color: var(--hint); font-size: 13px; margin: 0; line-height: 1.45; }\n.ad-slot { margin: 12px 0; text-align: center; }\n.ad-label {\n  font-size: 10px; letter-spacing: 1.5px; color: var(--hint);\n  text-transform: uppercase; margin-bottom: 4px;\n}\n.ad-slot .ad-content { display: flex; justify-content: center; }\n.house-ad {\n  background: var(--card); border: 1px dashed var(--accent); border-radius: 12px;\n  padding: 14px; width: 100%;\n}\n.result .btn { margin-top: 10px; }\n', "/js/app.js": `/* ============================================================
-   Game Hub Mini App - frontend logic
-   ============================================================ */
-const state = {
-  token: null, user: null, config: null, referral: null, scope: 'weekly', gameFilter: 'all',
-  playsSinceAd: 0, lastInterstitialAt: 0,
-};
-
-const $ = (id) => document.getElementById(id);
-const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
-
-function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), 2600);
-}
-
-async function api(path, { method = 'GET', body } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-  const res = await fetch('/api' + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
-}
-
-function showScreen(name) {
-  ['play', 'board', 'profile'].forEach((s) => $('screen-' + s).classList.toggle('hidden', s !== name));
-  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
-  if (name === 'board') loadBoard();
-  if (name === 'profile') loadProfile();
-}
-
-function updateHeader() {
-  if (!state.user) return;
-  $('totalTokens').textContent = state.user.totalTokens || 0;
-  $('weeklyTokens').textContent = state.user.weeklyTokens || 0;
-}
-
-/* ---------------- Auth ---------------- */
-async function auth() {
-  let initData = '';
-  const tg = window.Telegram && window.Telegram.WebApp;
-  if (tg && tg.initData) { initData = tg.initData; tg.ready(); tg.expand(); }
-  else if (new URLSearchParams(location.search).get('dev') === '1') initData = 'dev';
-
-  const r = await api('/auth/telegram', { method: 'POST', body: { initData } });
-  if (!r.ok) { toast('Auth failed: ' + (r.data.error || '')); return false; }
-  state.token = r.data.token;
-  state.user = r.data.user;
-  if (r.data.referral) toast(\`+\${r.data.referral.refereeBonus} referral bonus!\`);
-  return true;
-}
-
-async function refreshMe() {
-  const r = await api('/me');
-  if (r.ok) {
-    state.user = { ...state.user, ...r.data.user };
-    state.referralLink = r.data.referralLink;
-    state.rankAlltime = r.data.rankAlltime;
-    state.rankWeekly = r.data.rankWeekly;
-    state.weeklyPrize = r.data.weeklyPrize;
-    updateHeader();
-  }
-  return r;
-}
-
-/* ---------------- Games list ---------------- */
-function renderGames() {
-  const list = $('gameList');
-  list.innerHTML = '';
-  (state.config.games || []).forEach((g) => {
-    const c = el('div', 'game-card');
-    c.innerHTML = \`<div class="ico">\${g.icon}</div><div class="name">\${g.name}</div><div class="desc">\${g.description}</div>\`;
-    c.onclick = () => openGame(g.id);
-    list.appendChild(c);
-  });
-
-  const join = $('joinCard');
-  if (state.config.requireChannel && state.config.channel) {
-    const ch = state.config.channel.replace('@', '');
-    join.classList.remove('hidden');
-    join.innerHTML = \`\u{1F4E2} Join our channel to play & win prizes!<br><a href="https://t.me/\${ch}" target="_blank" rel="noopener">@\${ch}</a>\`;
-  } else join.classList.add('hidden');
-}
-
-/* ---------------- Open a game ---------------- */
-async function openGame(id) {
-  await maybeShowInterstitial();
-  $('gameList').classList.add('hidden');
-  const area = $('gameArea'); area.innerHTML = \`<button class="btn ghost back">\u2190 Back</button>\`;
-  area.querySelector('.back').onclick = closeGame;
-  if (id === 'quiz') quizGame(area);
-  else if (id === 'tap') tapGame(area);
-  else if (id === 'memory') memoryGame(area);
-  else area.innerHTML += '<p>Unknown game.</p>';
-}
-function closeGame() {
-  $('gameArea').innerHTML = '';
-  $('gameList').classList.remove('hidden');
-}
-
-function showResult(area, r, gameId) {
-  state.playsSinceAd = (state.playsSinceAd || 0) + 1;
-  const a = adsConfig();
-  const box = el('div', 'result');
-  box.innerHTML = \`<div class="big">+\${r.tokens} tokens</div>
-    <div>Score: \${r.score}</div>
-    \${r.detail ? '<div style="color:var(--hint);font-size:13px">' + JSON.stringify(r.detail) + '</div>' : ''}
-    \${a?.rewardedAvailable ? \`<button class="btn ghost" data-watch-ad>\u{1F4FA} Ad dekho +\${a.rewardTokens} bonus tokens</button>\` : ''}
-    <button class="btn back">Play again</button>\`;
-  area.appendChild(box);
-  box.querySelector('.back').onclick = () => { if (gameId) { closeGame(); openGame(gameId); } else location.reload(); };
-  refreshMe();
-}
-
-async function submitPlay(area, gameId, payload) {
-  const r = await api('/play', { method: 'POST', body: { gameId, payload } });
-  if (!r.ok) {
-    if (r.data.error === 'channel_required') { toast('Join the channel first!'); renderGames(); closeGame(); return; }
-    toast('Error: ' + (r.data.error || r.status)); return;
-  }
-  showResult(area, r.data, gameId);
-}
-
-/* ---------------- Quiz ---------------- */
-async function quizGame(area) {
-  const r = await api('/game/quiz/round', { method: 'POST' });
-  if (!r.ok) return toast('Could not start quiz');
-  const { roundId, round } = r.data;
-  const answers = {};
-  const wrap = el('div');
-  round.forEach((q) => {
-    const qd = el('div', 'q');
-    qd.innerHTML = \`<div class="qt">\${q.q}</div>\`;
-    q.options.forEach((opt, i) => {
-      const o = el('div', 'opt', opt);
-      o.onclick = () => { qd.querySelectorAll('.opt').forEach((x) => x.classList.remove('sel')); o.classList.add('sel'); answers[q.qid] = i; };
-      qd.appendChild(o);
-    });
-    wrap.appendChild(qd);
-  });
-  area.appendChild(wrap);
-  const btn = el('button', 'btn', 'Submit');
-  btn.onclick = async () => {
-    if (Object.keys(answers).length < round.length) return toast('Answer all questions');
-    btn.disabled = true;
-    await submitPlay(area, 'quiz', { roundId, answers });
-  };
-  area.appendChild(btn);
-}
-
-/* ---------------- Tap Frenzy ---------------- */
-function tapGame(area) {
-  const duration = 10000;
-  let taps = 0, ended = false;
-  const timer = el('div', 'timer', '10');
-  const count = el('div', 'tapcount', '0 taps');
-  const btn = el('button', 'tap-btn', 'TAP!');
-  area.append(timer, count, btn);
-  btn.onclick = () => { if (ended) return; taps++; count.textContent = taps + ' taps'; };
-  const start = Date.now();
-  const iv = setInterval(() => {
-    const left = Math.max(0, Math.ceil((duration - (Date.now() - start)) / 1000));
-    timer.textContent = left;
-    if (Date.now() - start >= duration) {
-      clearInterval(iv); ended = true; btn.disabled = true;
-      submitPlay(area, 'tap', { taps, durationMs: duration });
-    }
-  }, 100);
-}
-
-/* ---------------- Memory Match ---------------- */
-function memoryGame(area) {
-  const emojis = ['\u{1F34E}', '\u{1F34C}', '\u{1F347}', '\u{1F349}', '\u{1F353}', '\u{1F352}', '\u{1F95D}', '\u{1F351}'];
-  const deck = [...emojis, ...emojis].sort(() => Math.random() - 0.5);
-  const pairs = emojis.length;
-  let moves = 0, matched = 0, first = null, lock = false, startTime = 0;
-
-  const grid = el('div', 'mem-grid');
-  area.appendChild(grid);
-  deck.forEach((emoji, idx) => {
-    const card = el('div', 'mem-card', '?');
-    card.dataset.emoji = emoji; card.dataset.idx = idx;
-    card.onclick = () => flip(card);
-    grid.appendChild(card);
-  });
-
-  function flip(card) {
-    if (lock || card.classList.contains('flip') || card.classList.contains('done')) return;
-    if (!startTime) startTime = Date.now();
-    card.classList.add('flip'); card.textContent = card.dataset.emoji;
-    if (!first) { first = card; return; }
-    moves++;
-    if (first.dataset.emoji === card.dataset.emoji) {
-      first.classList.add('done'); card.classList.add('done'); first = null; matched++;
-      if (matched === pairs) {
-        const timeMs = Date.now() - startTime;
-        submitPlay(area, 'memory', { pairs, moves, timeMs });
-      }
-    } else {
-      lock = true;
-      setTimeout(() => { first.classList.remove('flip'); first.textContent = '?'; card.classList.remove('flip'); card.textContent = '?'; first = null; lock = false; }, 600);
-    }
-  }
-  area.appendChild(el('div', '', '<p style="text-align:center;color:var(--hint)">Match all pairs! Moves: <span id="moves">0</span></p>'));
-  const mv = $('moves'); const obs = setInterval(() => { if (mv) mv.textContent = moves; if (matched === pairs) clearInterval(obs); }, 200);
-}
-
-/* ---------------- Leaderboard ---------------- */
-async function loadBoard() {
-  const r = await api(\`/leaderboard?scope=\${state.scope}&game=\${state.gameFilter}&limit=50\`);
-  const box = $('boardList'); box.innerHTML = '';
-  if (!r.ok) return toast('Board error');
-  if (!r.data.board.length) { box.innerHTML = '<p style="color:var(--hint)">No players yet. Be the first!</p>'; return; }
-  r.data.board.forEach((row) => {
-    const name = row.first_name || row.username || 'Player';
-    const div = el('div', 'row');
-    div.innerHTML = \`<div class="rk">\${row.rank}</div>
-      <div class="nm">\${name}<small>@\${row.username || '\u2014'} \xB7 \${row.plays} plays</small></div>
-      <div class="tk">\${row.tokens} \u{1FA99}</div>\`;
-    box.appendChild(div);
-  });
-}
-
-/* ---------------- Profile ---------------- */
-async function loadProfile() {
-  const r = await refreshMe();
-  if (!r.ok) return;
-  const body = $('profileBody');
-  const u = state.user;
-  const link = state.referralLink || '#';
-  body.innerHTML = \`
-    <p>Tokens: <b>\${u.totalTokens}</b> \xB7 This week: <b>\${u.weeklyTokens}</b></p>
-    <p>Rank (all-time): <b>#\${state.rankAlltime || '\u2014'}</b> \xB7 Rank (weekly): <b>#\${state.rankWeekly || '\u2014'}</b></p>
-    <p>Weekly prize pool: <b>\u20B9\${r.data.weeklyPrize}</b></p>
-    <hr style="border-color:rgba(255,255,255,.1)">
-    <p><b>Invite friends</b><br>Share your link and earn \${'' /* bonus shown via config */}bonus tokens!</p>
-    <input class="txt" id="refLink" readonly value="\${link}">
-    <button class="btn" id="copyRef">Copy invite link</button>
-    <button class="btn ghost" id="dailyBonus">Claim daily bonus</button>
-    \${state.config?.ads?.rewardedAvailable ? \`<button class="btn ghost" data-watch-ad>\u{1F4FA} Ad Dekho +\${state.config.ads.rewardTokens} Bonus Tokens</button>\` : ''}
-  \`;
-  $('copyRef').onclick = () => { navigator.clipboard?.writeText(link); toast('Link copied!'); };
-  $('dailyBonus').onclick = async () => {
-    const d = await api('/daily-bonus', { method: 'POST' });
-    if (d.ok) toast(d.data.claimed ? \`+\${(d.data.tokens)} daily bonus!\` : 'Already claimed today');
-    loadProfile();
-  };
-}
-
-/* ---------------- Boot ---------------- */
-async function boot() {
-  const cfgR = await api('/config');
-  if (!cfgR.ok) { $('loader').textContent = 'Failed to load config'; return; }
-  state.config = cfgR.data;
-
-  const ok = await auth();
-  if (!ok) { $('loader').textContent = 'Authentication failed.'; return; }
-
-  await refreshMe();
-  $('loader').classList.add('hidden');
-  ['header', 'main', 'nav'].forEach((id) => $(id).classList.remove('hidden'));
-  renderGames();
-  renderAds();
-  updateHeader();
-
-  // Any "Watch Ad" button (home card, result screen, profile) uses one handler.
-  document.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-watch-ad]');
-    if (b) watchRewardedAd(b);
-  });
-
-  document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => showScreen(b.dataset.screen));
-  document.querySelectorAll('.tab').forEach((t) => t.onclick = () => {
-    state.scope = t.dataset.scope;
-    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
-    loadBoard();
-  });
-}
-
-boot();
-`, "/js/ads.js": "/* ============================================================\n   ADS \u2014 multi-network waterfall (rotation)\n   Priority order comes from admin settings (e.g. monetag,adsgram,gigapub).\n   Pehle network se ad try hota hai; ad na mile (no-fill/error) to agla\n   network turant try karta hai \u2014 isse fill rate badhta hai aur income\n   rukti nahi. Reward server-side ymid attempt se exactly once credit hota hai.\n   Loaded before app.js; uses app.js globals at call time.\n   ============================================================ */\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst adsConfig = () => (state.config && state.config.ads) || null;\nconst adProviders = () => {\n  const a = adsConfig();\n  if (!a) return [];\n  if (Array.isArray(a.providers) && a.providers.length) return a.providers;\n  return a.provider ? [a.provider] : [];\n};\n\nfunction trackAdEvent(type, placement) {\n  if (!state.token || !adsConfig()?.enabled) return;\n  api('/ads/event', { method: 'POST', body: { type, placement } }).catch(() => {});\n}\n\nfunction loadScriptOnce(src, dataset = {}) {\n  return new Promise((resolve, reject) => {\n    if (!src) return reject(new Error('no src'));\n    const existing = [...document.querySelectorAll('script')].find((s) => s.dataset.adSrc === src);\n    if (existing) {\n      if (existing.dataset.loaded) return resolve();\n      existing.addEventListener('load', resolve, { once: true });\n      existing.addEventListener('error', reject, { once: true });\n      return;\n    }\n    const s = document.createElement('script');\n    s.src = src; s.async = true; s.dataset.adSrc = src;\n    Object.entries(dataset).forEach(([k, v]) => { if (v) s.dataset[k] = v; });\n    s.onload = () => { s.dataset.loaded = '1'; resolve(); };\n    s.onerror = () => reject(new Error('script load failed'));\n    document.head.appendChild(s);\n  });\n}\n\nlet sdkPromise = null;\nfunction loadRewardedSdk() {\n  if (sdkPromise) return sdkPromise;\n  const a = adsConfig();\n  if (!a || !a.rewardedAvailable) return Promise.reject(new Error('ads_not_configured'));\n  const jobs = [];\n  if (adProviders().includes('monetag')) {\n    jobs.push(loadScriptOnce(a.monetagSdkUrl, { zone: a.monetagZoneId, sdk: 'show_' + a.monetagZoneId })\n      .then(() => preloadMonetag()));\n  }\n  if (adProviders().includes('gigapub')) {\n    jobs.push(loadScriptOnce('https://ad.gigapub.tech/script?id=' + encodeURIComponent(a.gigapubProjectId)));\n  }\n  if (adProviders().includes('adsgram')) {\n    jobs.push(loadScriptOnce('https://sad.adsgram.ai/js/sad.min.js').then(() => {\n      if (window.Adsgram && !window.__adsgramCtrl) {\n        window.__adsgramCtrl = window.Adsgram.init({ blockId: String(a.adsgramBlockId) });\n      }\n    }));\n  }\n  sdkPromise = Promise.allSettled(jobs);\n  return sdkPromise;\n}\n\nfunction preloadMonetag() {\n  const a = adsConfig();\n  if (!a || a.provider !== 'monetag' && !adProviders().includes('monetag')) return;\n  const fn = window['show_' + a.monetagZoneId];\n  if (fn) fn({ type: 'preload', ymid: 'preload-' + Date.now(), timeout: 5 }).catch(() => {});\n}\n\n/* Available show-functions in priority order: [{ provider, show }] */\nfunction getShowFns() {\n  const a = adsConfig();\n  if (!a) return [];\n  const out = [];\n  adProviders().forEach((p) => {\n    if (p === 'monetag') {\n      const fn = window['show_' + a.monetagZoneId];\n      if (fn) out.push({ provider: 'monetag', show: (rq, ymid) => fn({ type: 'end', ymid, requestVar: rq, timeout: 15 }) });\n    } else if (p === 'gigapub') {\n      const fn = window.showGiga;\n      if (fn) out.push({ provider: 'gigapub', show: () => fn() });\n    } else if (p === 'adsgram') {\n      const ctrl = window.__adsgramCtrl;\n      if (ctrl) out.push({ provider: 'adsgram', show: () => ctrl.show() });\n    }\n  });\n  return out;\n}\n\n/* Waterfall: try networks in order until one actually shows an ad. */\nasync function showRewardedAny(requestVar, ymid) {\n  const fns = getShowFns();\n  if (!fns.length) throw new Error('sdk_not_ready');\n  let lastErr = null;\n  for (const f of fns) {\n    try {\n      const result = await f.show(requestVar, ymid);\n      return { result, provider: f.provider };\n    } catch (e) {\n      lastErr = e; // no-fill / error -> try next network\n    }\n  }\n  throw lastErr || new Error('no ad available');\n}\n\n/* Interstitial between games: after N plays, show one ad, then continue. */\nasync function maybeShowInterstitial() {\n  const a = adsConfig();\n  if (!a?.enabled || !a?.rewardedAvailable) return;\n  const every = a.interstitialEveryPlays || 0;\n  if (every <= 0 || state.playsSinceAd < every) return;\n  if (Date.now() - (state.lastInterstitialAt || 0) < 60000) return;\n  state.lastInterstitialAt = Date.now();\n  state.playsSinceAd = 0;\n  try {\n    await loadRewardedSdk();\n    trackAdEvent('interstitial_show', 'between_games');\n    await showRewardedAny('between_games', 'inter-' + Date.now());\n  } catch (e) { /* no-fill etc: just continue to the game */ }\n}\n\nasync function watchRewardedAd(btn) {\n  const a = adsConfig();\n  if (!a?.rewardedAvailable) { toast('Ads abhi setup nahi hue'); return; }\n  if (btn.dataset.busy) return;\n  btn.dataset.busy = '1';\n  const oldHtml = btn.innerHTML;\n  btn.disabled = true; btn.textContent = 'Ad load ho raha hai\u2026';\n  try {\n    const start = await api('/ads/reward/start', { method: 'POST', body: { placement: 'rewarded_bonus' } });\n    if (!start.ok) {\n      if (start.data.error === 'channel_required') { toast('Pehle channel join karo!'); renderGames(); }\n      else if (start.data.error === 'reward_cooldown') toast(`Thoda wait karo \u2014 ${start.data.retryAfterSec || 60}s baad phir ad dekh sakte ho`);\n      else if (start.data.error === 'reward_daily_cap') toast('Aaj ke ad bonus khatam \u2014 kal phir try karo');\n      else if (start.data.error === 'ads_not_configured') toast('Ads abhi configured nahi hai');\n      else toast('Error: ' + (start.data.error || start.status));\n      return;\n    }\n    const { ymid } = start.data;\n    await loadRewardedSdk();\n    if (!getShowFns().length) throw new Error('sdk_not_ready');\n    trackAdEvent('reward_show', 'rewarded_bonus');\n    const shown = await showRewardedAny('rewarded_bonus', ymid);\n    const result = shown.result;\n    if (result && result.reward_event_type && result.reward_event_type !== 'valued') {\n      toast('Ad pura nahi dekha gaya \u2014 bonus nahi mila');\n      return;\n    }\n    const conf = await api('/ads/reward/confirm', { method: 'POST', body: { ymid, providerShown: shown.provider } });\n    if (conf.ok && (conf.data.credited || conf.data.alreadyCredited)) {\n      toast(`+${conf.data.tokens} bonus tokens! \u{1F389}`);\n      await refreshMe();\n      return;\n    }\n    if (conf.ok && conf.data.pending) {\n      // Secure mode (Monetag postback): wait briefly for server confirmation.\n      toast('Ad verify ho raha hai\u2026');\n      for (let i = 0; i < 5; i++) {\n        await sleep(1500);\n        const st = await api('/ads/reward/status?ymid=' + encodeURIComponent(ymid));\n        if (st.ok && st.data.credited) { toast(`+${st.data.tokens} bonus tokens! \u{1F389}`); await refreshMe(); return; }\n      }\n      toast('Ad verify hone par tokens thodi der me mil jayenge');\n      return;\n    }\n    toast('Bonus confirm nahi ho paya \u2014 thodi der baad try karo');\n  } catch (e) {\n    trackAdEvent('error', 'rewarded_bonus');\n    toast('Ad abhi available nahi hai \u2014 baad me try karo');\n  } finally {\n    delete btn.dataset.busy;\n    btn.disabled = false;\n    btn.innerHTML = oldHtml;\n  }\n}\n\n/* Inject an admin-provided banner code snippet into a slot. Script tags are\n   recreated so they actually execute (innerHTML alone would not run them). */\nfunction injectBanner(container) {\n  if (!container || container.dataset.injected) return;\n  const html = adsConfig()?.bannerHtml;\n  if (!html) return;\n  container.dataset.injected = '1';\n  const target = container.querySelector('.ad-content') || container;\n  target.innerHTML = '';\n  const tpl = document.createElement('template');\n  tpl.innerHTML = html;\n  [...tpl.content.childNodes].forEach((node) => {\n    if (node.nodeType === 1 && node.tagName === 'SCRIPT') {\n      const s = document.createElement('script');\n      [...node.attributes].forEach((attr) => s.setAttribute(attr.name, attr.value));\n      if (node.src) { s.src = node.src; target.appendChild(s); }\n      else { s.textContent = node.textContent; target.appendChild(s); }\n    } else {\n      target.appendChild(node.cloneNode(true));\n    }\n  });\n}\n\nfunction renderAds() {\n  const a = adsConfig();\n  const rewardCard = $('rewardAdCard');\n  if (rewardCard) {\n    if (a?.enabled && a.rewardedAvailable) {\n      rewardCard.classList.remove('hidden');\n      const amt = $('rewardTokenAmt');\n      if (amt) amt.textContent = a.rewardTokens;\n    } else rewardCard.classList.add('hidden');\n  }\n  document.querySelectorAll('.ad-slot').forEach((slot) => {\n    if (a?.enabled && a.bannerHtml) {\n      slot.classList.remove('hidden');\n      injectBanner(slot);\n      trackAdEvent('impression', slot.dataset.placement || 'banner');\n    } else if (a?.enabled && slot.id === 'bannerHome') {\n      slot.classList.remove('hidden');\n      slot.innerHTML = '<div class=\"house-ad\">\u{1F4E2} <b>Your Brand Here</b><br><small>Is game ke sponsor bano \u2014 channel par sampark karo</small></div>';\n    } else {\n      slot.classList.add('hidden');\n    }\n  });\n  if (a?.enabled && a.rewardedAvailable) loadRewardedSdk().catch(() => {});\n}\n\n/* Any \"Watch Ad\" button (home card, result screen, profile) uses one handler. */\ndocument.addEventListener('click', (e) => {\n  const b = e.target.closest ? e.target.closest('[data-watch-ad]') : null;\n  if (b) watchRewardedAd(b);\n});\n", "/js/admin.js": `const $ = (id) => document.getElementById(id);
-let TOKEN = localStorage.getItem('gh_admin_token') || '';
-
-async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch('/api/admin' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + TOKEN },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
-}
-
-function show(appVisible) {
-  $('login').classList.toggle('hidden', appVisible);
-  $('app').classList.toggle('hidden', !appVisible);
-}
-
-async function login() {
-  const secret = $('secret').value;
-  const r = await api('/login', { method: 'POST', body: { secret } });
-  if (r.ok) { TOKEN = r.data.token; localStorage.setItem('gh_admin_token', TOKEN); loadAll(); show(true); }
-  else $('loginErr').textContent = 'Invalid password';
-}
-
-async function loadStats() {
-  const r = await api('/dashboard');
-  if (!r.ok) return;
-  const d = r.data;
-  $('stats').innerHTML = \`
-    <div class="stat-box"><b>\${d.users}</b>Players</div>
-    <div class="stat-box"><b>\${d.plays}</b>Total plays</div>
-    <div class="stat-box"><b>\${d.activeToday}</b>Active 24h</div>
-    <div class="stat-box"><b>\${d.newToday}</b>New 24h</div>
-    <div class="stat-box"><b>\${d.tokensDist}</b>Tokens given</div>
-    <div class="stat-box"><b>\u20B9\${d.payouts.pendingAmt}</b>Pending payouts</div>
-    <div class="stat-box"><b>\u20B9\${d.payouts.paid}</b>Paid out</div>
-    <div class="stat-box"><b>\${d.banned}</b>Banned</div>
-    <div class="stat-box"><b>\u20B9\${d.weeklyPrize}</b>Weekly prize</div>
-    \${d.ads ? \`<div class="stat-box"><b>\${d.ads.impressionsToday}</b>Ad impressions today</div>
-    <div class="stat-box"><b>\${d.ads.rewardedToday}</b>Rewarded ads today</div>\` : ''}\`;
-}
-
-async function loadAds() {
-  const r = await api('/ads');
-  if (!r.ok) return;
-  const c = r.data.config, s = r.data.stats;
-  $('adsEnabled').checked = !!c.enabled;
-  $('adProviders').value = (c.providers && c.providers.length ? c.providers : [c.provider]).join(',');
-  $('monetagZoneId').value = c.monetagZoneId || '';
-  $('monetagSdkUrl').value = c.monetagSdkUrl || '';
-  $('gigapubProjectId').value = c.gigapubProjectId || '';
-  $('adsgramBlockId').value = c.adsgramBlockId || '';
-  $('adBannerHtml').value = c.bannerHtml || '';
-  $('adRewardTokens').value = c.rewardTokens;
-  $('adRewardMaxPerDay').value = c.rewardMaxPerDay;
-  $('adRewardCooldownSec').value = c.rewardCooldownSec;
-  $('adInterstitialEvery').value = c.interstitialEveryPlays;
-  const origin = location.origin;
-  $('postbackUrl').textContent =
-    origin + '/api/ads/postback/monetag?secret=YOUR_LONG_SECRET&ymid={ymid}&reward_event_type={reward_event_type}&estimated_price={estimated_price}';
-  $('postbackState').textContent = r.data.postbackSecretSet
-    ? '\u2705 MONETAG_POSTBACK_SECRET server me set hai \u2014 rewards sirf postback se credit honge (secure mode).'
-    : '\u26A0\uFE0F Postback secret set nahi hai \u2014 abhi rewards client-confirm mode me milenge (daily cap + cooldown ke saath). Zyada safety ke liye .env me MONETAG_POSTBACK_SECRET set karke upar wala URL Monetag dashboard me daalo.';
-  $('adStats').innerHTML = \`
-    <div class="stat-box"><b>\${s.impressions}</b>Banner impressions</div>
-    <div class="stat-box"><b>\${s.clicks}</b>Ad clicks</div>
-    <div class="stat-box"><b>\${s.rewardedShows}</b>Rewarded ad views</div>
-    <div class="stat-box"><b>\${s.interstitialShows}</b>Beech wale ads</div>
-    <div class="stat-box"><b>\${s.attemptsCredited}</b>Rewards diye</div>
-    <div class="stat-box"><b>\${s.rewardedToday}</b>Rewards today</div>
-    <div class="stat-box"><b>$\${Number(s.estimatedRevenueFromPostbacks || 0).toFixed(4)}</b>Network estimated revenue*</div>\`;
-}
-
-async function saveAds() {
-  const body = {
-    enabled: $('adsEnabled').checked,
-    providers: $('adProviders').value,
-    monetagZoneId: $('monetagZoneId').value,
-    monetagSdkUrl: $('monetagSdkUrl').value,
-    gigapubProjectId: $('gigapubProjectId').value,
-    adsgramBlockId: $('adsgramBlockId').value,
-    bannerHtml: $('adBannerHtml').value,
-    rewardTokens: Number($('adRewardTokens').value),
-    rewardMaxPerDay: Number($('adRewardMaxPerDay').value),
-    rewardCooldownSec: Number($('adRewardCooldownSec').value),
-    interstitialEveryPlays: Number($('adInterstitialEvery').value),
-  };
-  const r = await api('/ads', { method: 'POST', body });
-  if (r.ok) {
-    $('adsMsg').textContent = r.data.config.rewardedAvailable
-      ? '\u2705 Save ho gaya \u2014 rewarded ads ready hain!'
-      : 'Save ho gaya. Lekin rewarded ad ke liye Monetag Zone+SDK URL ya GigaPub Project ID bhi chahiye.';
-    loadAds(); loadStats();
-  } else {
-    $('adsMsg').textContent = 'Error: ' + (r.data.error || r.status);
-  }
-}
-
-async function loadPayouts() {
-  const r = await api('/payouts?status=pending');
-  if (!r.ok) return;
-  const box = $('payouts');
-  if (!r.data.payouts.length) { box.innerHTML = '<p class="muted">No pending payouts.</p>'; return; }
-  box.innerHTML = '';
-  r.data.payouts.forEach((p) => {
-    const div = document.createElement('div');
-    div.className = 'payout';
-    const name = p.user ? \`\${p.user.first_name || ''} @\${p.user.username || p.user.tg_id}\` : 'week ' + p.week_id;
-    div.innerHTML = \`<b>Week \${p.week_id}</b> \u2014 \u20B9\${p.amount} \u2014 \${name}
-      <div class="row2" style="margin-top:6px">
-        <input class="txt" placeholder="Method (UPI/QR/etc)" id="m_\${p.id}">
-        <button class="btn" data-act="paid" data-id="\${p.id}" style="width:auto">Mark Paid</button>
-        <button class="btn ghost" data-act="rejected" data-id="\${p.id}" style="width:auto">Reject</button>
-      </div>\`;
-    box.appendChild(div);
-  });
-  box.querySelectorAll('button[data-act]').forEach((b) => {
-    b.onclick = async () => {
-      const method = $('m_' + b.dataset.id).value;
-      const r2 = await api('/payouts/' + b.dataset.id, { method: 'POST', body: { status: b.dataset.act, method } });
-      if (r2.ok) { toast('Updated'); loadPayouts(); loadStats(); }
-      else toast('Error');
-    };
-  });
-}
-
-function toast(m) { const t = $('broadcastRes'); t.textContent = m; }
-
-async function loadAll() { await loadStats(); await loadPayouts(); await loadAds(); }
-
-$('loginBtn').onclick = login;
-$('refresh').onclick = loadAll;
-$('saveAdsBtn').onclick = saveAds;
-$('setPrize').onclick = async () => {
-  const r = await api('/prize', { method: 'POST', body: { amount: Number($('prize').value) } });
-  if (r.ok) toast('Weekly prize set to \u20B9' + r.data.weeklyPrize);
-};
-$('settle').onclick = async () => {
-  const r = await api('/settle-week', { method: 'POST' });
-  toast(JSON.stringify(r.data));
-  loadAll();
-};
-$('banBtn').onclick = async () => { const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: true } }); toast(r.ok ? 'Banned' : 'Error'); loadStats(); };
-$('unbanBtn').onclick = async () => { const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: false } }); toast(r.ok ? 'Unbanned' : 'Error'); loadStats(); };
-$('sendBroadcast').onclick = async () => {
-  const r = await api('/broadcast', { method: 'POST', body: { text: $('broadcast').value } });
-  if (r.ok) toast(\`Sent: \${r.data.sent}, failed: \${r.data.failed}\`);
-};
-
-// If a token is already stored, try to load the dashboard directly.
-if (TOKEN) { api('/dashboard').then((r) => { if (r.ok) { loadAll(); show(true); } else { TOKEN = ''; localStorage.removeItem('gh_admin_token'); } }); }
-` };
-  }
-});
-
 // server.js
 var path = require("path");
 var express = require_express2();
 var cron = require_node_cron();
 var cfg = require_config();
-var db = require_database();
-var { bot } = require_bot();
-var apiRouter = require_api();
-var adminRouter = require_admin();
-var weekly = require_weekly();
+var backupSvc = require_backup();
 var app = express();
 app.use(express.json());
 var embeddedAssets = null;
@@ -40476,9 +41465,8 @@ if (embeddedAssets) {
 } else {
   app.use(express.static(path.join(__dirname, "public")));
 }
-app.use("/api/admin", adminRouter);
-app.use("/api", apiRouter);
-app.get("/health", (req, res) => res.json({ ok: true, time: Date.now() }));
+var db = null;
+var bot = null;
 async function setupBot() {
   if (!bot) {
     console.log("[bot] No BOT_TOKEN configured - running API only. Set BOT_TOKEN to enable the bot.");
@@ -40506,26 +41494,55 @@ async function setupBot() {
     console.error("[bot] setup failed:", e.message);
   }
 }
-cron.schedule("0 0 * * 1", () => {
-  try {
-    const r = weekly.settlePreviousWeek();
-    console.log("[cron] weekly settlement:", JSON.stringify(r));
-  } catch (e) {
-    console.error("[cron] settlement error:", e.message);
-  }
-});
-var PORT = cfg.PORT;
-app.listen(PORT, async () => {
-  console.log(`[server] listening on :${PORT}`);
-  await setupBot();
-});
-process.once("SIGINT", () => {
-  bot && bot.stop && bot.stop("SIGINT");
-  process.exit(0);
-});
-process.once("SIGTERM", () => {
-  bot && bot.stop && bot.stop("SIGTERM");
-  process.exit(0);
+async function main() {
+  const dbFile = path.resolve(cfg.DB_PATH);
+  await backupSvc.restoreFromBackup(dbFile);
+  db = require_database();
+  ({ bot } = require_bot());
+  const apiRouter = require_api();
+  const adminRouter = require_admin();
+  const weekly = require_weekly();
+  app.use("/api/admin", adminRouter);
+  app.use("/api", apiRouter);
+  app.get("/health", (req, res) => res.json({ ok: true, time: Date.now(), backup: backupSvc.getStatus() }));
+  cron.schedule("0 0 * * 1", () => {
+    try {
+      const r = weekly.settlePreviousWeek();
+      console.log("[cron] weekly settlement:", JSON.stringify(r));
+    } catch (e) {
+      console.error("[cron] settlement error:", e.message);
+    }
+  });
+  backupSvc.startBackupLoop(dbFile, db);
+  let shuttingDown = false;
+  const shutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] ${signal} received - backing up database...`);
+    try {
+      await Promise.race([
+        backupSvc.backupNow(dbFile, db),
+        new Promise((r) => setTimeout(r, 5e3))
+      ]);
+    } catch {
+    }
+    try {
+      bot && bot.stop && bot.stop(signal);
+    } catch {
+    }
+    process.exit(0);
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  const PORT = cfg.PORT;
+  app.listen(PORT, async () => {
+    console.log(`[server] listening on :${PORT}`);
+    await setupBot();
+  });
+}
+main().catch((e) => {
+  console.error("[server] fatal startup error:", e);
+  process.exit(1);
 });
 /*! Bundled license information:
 
