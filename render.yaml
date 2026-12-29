@@ -1,0 +1,32 @@
+# Render Blueprint — is file ki wajah se deploy sirf "Connect repo → Deploy" hoga.
+# Saari settings khud bhar jayengi; tumhe sirf 3 secret values daalni hain.
+services:
+  - type: web
+    name: telegram-game-hub
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: BOT_TOKEN # <-- BotFather token yahan paste karna
+        sync: false
+      - key: PUBLIC_URL # <-- Render jo URL dega wahi yahan (bina trailing / ke)
+        sync: false
+      - key: CHANNEL_USERNAME
+        value: "FreeEarningGamesIndia"
+      - key: REQUIRE_CHANNEL
+        value: "true"
+      - key: JWT_SECRET
+        value: "2033cc82d768947e021d82b02b1306ba863f8de10082bdb249d5c52d211dda37"
+      - key: ADMIN_SECRET
+        value: "dc4515c3c373c152"
+      - key: WEEKLY_PRIZE_DEFAULT
+        value: "500"
+      - key: ADS_ENABLED
+        value: "false"
+      - key: AD_PROVIDERS
+        value: "monetag,adsgram,gigapub"
