@@ -25077,7 +25077,729 @@ x-amz-date:${amzDate}
 // embedded-assets.js
 var require_embedded_assets = __commonJS({
   "embedded-assets.js"(exports2, module2) {
-    module2.exports = { "/": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div class="bg-orbs"><span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span></div>\n  <div id="loader" class="loader"><div class="loader-ico">\u{1F3AE}</div>Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand"><span class="brand-ico">\u{1F3AE}</span> Game <span class="brand-hub">Hub</span></div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">\u{1FA99} Tokens</span></div>\n      <div class="stat"><span class="stat-val weekly" id="weeklyTokens">0</span><span class="stat-lbl">\u{1F381} This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <div class="hero">\n        <div class="hero-trophy">\u{1F3C6}</div>\n        <div>\n          <div class="hero-title">Khelo \u2022 Jeeto \u2022 Badho</div>\n          <div class="hero-sub">Roz khelo, tokens kamao aur Top 10 me aake <b>\u20B9<span id="heroPrizeAmt">500</span> cash</b> jeeto!</div>\n        </div>\n      </div>\n\n      <div class="quick-row">\n        <button class="quick-tile" id="quickBonus"><span class="quick-ico">\u{1F381}</span><span class="quick-lbl">Daily Bonus</span></button>\n        <button class="quick-tile" id="quickAd" data-watch-ad><span class="quick-ico">\u{1F4FA}</span><span class="quick-lbl">Ad Task</span></button>\n        <button class="quick-tile" id="quickInvite"><span class="quick-ico">\u{1F465}</span><span class="quick-lbl">Invite</span></button>\n        <button class="quick-tile" id="quickBoard"><span class="quick-ico">\u{1F3C6}</span><span class="quick-lbl">Board</span></button>\n      </div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Daily Ad Task: aaj ke rewarded ads = bonus tokens (zyada ad views = zyada income) -->\n      <div id="adTaskCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Aaj Ka Ad Task</div>\n        <p class="ad-sub" id="adTaskText">Har 3 ads dekho = har baar bonus tokens pao! Sab players ke liye \u2014 Top 10 ho ya nahi!</p>\n        <div class="ad-task-bar"><div id="adTaskBarFill"></div></div>\n        <button class="btn" id="claimAdTaskBtn" data-claim-ad-task disabled>\u{1F381} Bonus Claim Karo</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="bannerGames" class="ad-slot hidden" data-placement="games_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play"><span class="nav-ico">\u{1F3AE}</span><span>Play</span></button>\n    <button class="nav-btn" data-screen="board"><span class="nav-ico">\u{1F3C6}</span><span>Board</span></button>\n    <button class="nav-btn" data-screen="profile"><span class="nav-ico">\u{1F464}</span><span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/index.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div class="bg-orbs"><span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span></div>\n  <div id="loader" class="loader"><div class="loader-ico">\u{1F3AE}</div>Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand"><span class="brand-ico">\u{1F3AE}</span> Game <span class="brand-hub">Hub</span></div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">\u{1FA99} Tokens</span></div>\n      <div class="stat"><span class="stat-val weekly" id="weeklyTokens">0</span><span class="stat-lbl">\u{1F381} This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <div class="hero">\n        <div class="hero-trophy">\u{1F3C6}</div>\n        <div>\n          <div class="hero-title">Khelo \u2022 Jeeto \u2022 Badho</div>\n          <div class="hero-sub">Roz khelo, tokens kamao aur Top 10 me aake <b>\u20B9<span id="heroPrizeAmt">500</span> cash</b> jeeto!</div>\n        </div>\n      </div>\n\n      <div class="quick-row">\n        <button class="quick-tile" id="quickBonus"><span class="quick-ico">\u{1F381}</span><span class="quick-lbl">Daily Bonus</span></button>\n        <button class="quick-tile" id="quickAd" data-watch-ad><span class="quick-ico">\u{1F4FA}</span><span class="quick-lbl">Ad Task</span></button>\n        <button class="quick-tile" id="quickInvite"><span class="quick-ico">\u{1F465}</span><span class="quick-lbl">Invite</span></button>\n        <button class="quick-tile" id="quickBoard"><span class="quick-ico">\u{1F3C6}</span><span class="quick-lbl">Board</span></button>\n      </div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Daily Ad Task: aaj ke rewarded ads = bonus tokens (zyada ad views = zyada income) -->\n      <div id="adTaskCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Aaj Ka Ad Task</div>\n        <p class="ad-sub" id="adTaskText">Har 3 ads dekho = har baar bonus tokens pao! Sab players ke liye \u2014 Top 10 ho ya nahi!</p>\n        <div class="ad-task-bar"><div id="adTaskBarFill"></div></div>\n        <button class="btn" id="claimAdTaskBtn" data-claim-ad-task disabled>\u{1F381} Bonus Claim Karo</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="bannerGames" class="ad-slot hidden" data-placement="games_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play"><span class="nav-ico">\u{1F3AE}</span><span>Play</span></button>\n    <button class="nav-btn" data-screen="board"><span class="nav-ico">\u{1F3C6}</span><span>Board</span></button>\n    <button class="nav-btn" data-screen="profile"><span class="nav-ico">\u{1F464}</span><span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/admin": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Game Hub \u2014 Admin</title>\n  <link rel="stylesheet" href="/css/styles.css" />\n  <style>\n    body { padding: 16px; }\n    .panel { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }\n    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n    .stat-box { background: rgba(255,255,255,.05); border-radius: 10px; padding: 12px; }\n    .stat-box b { font-size: 20px; color: var(--accent); display: block; }\n    .payout { border-bottom: 1px solid rgba(255,255,255,.08); padding: 10px 0; }\n    .row2 { display: flex; gap: 8px; }\n    .row2 .btn { margin-top: 0; }\n    h2 { margin: 0 0 10px; font-size: 16px; }\n    .muted { color: var(--hint); font-size: 13px; }\n    .login { max-width: 360px; margin: 60px auto; }\n    label.f { display: block; font-size: 13px; color: var(--hint); margin-top: 10px; }\n    select.txt { appearance: none; }\n    pre.hint {\n      background: rgba(255,255,255,.05); border-radius: 8px; padding: 10px;\n      font-size: 11px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;\n    }\n    .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }\n  </style>\n</head>\n<body>\n  <div id="login" class="login panel">\n    <h2>\u{1F510} Admin Login</h2>\n    <input class="txt" id="secret" type="password" placeholder="Admin password" />\n    <button class="btn" id="loginBtn">Login</button>\n    <p class="muted" id="loginErr"></p>\n  </div>\n\n  <div id="app" class="hidden">\n    <h2>\u{1F3AE} Game Hub Admin</h2>\n\n    <div class="panel">\n      <h2>Dashboard</h2>\n      <div class="stat-grid" id="stats"></div>\n      <button class="btn ghost" id="refresh">Refresh</button>\n    </div>\n\n    <div class="panel">\n      <h2>Weekly Prize Pool (Top 10)</h2>\n      <p class="muted" id="prizeSplitInfo">Pool auto Top 10 me split hota hai \u2014 #1 ko sabse zyada, #10 ko sabse kam. Jaise \u20B9500 pool = #1 \u20B9150, #2 \u20B9100, #3 \u20B965, #4 \u20B950, #5 \u20B935, #6 \u20B930, #7 \u20B925, #8 \u20B920, #9 \u20B915, #10 \u20B910.</p>\n      <div class="row2">\n        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />\n        <button class="btn" id="setPrize" style="width:auto">Set</button>\n      </div>\n      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>\n    </div>\n\n    <div class="panel">\n      <h2>\u{1F4B0} Ads Settings (Income)</h2>\n      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao\n      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>\n\n      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>\n\n      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>\n      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">\n      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).\n      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>\n\n      <label class="f">Monetag Zone ID (main zone, digits)</label>\n      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">\n      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>\n      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">\n      <label class="f">Rewarded Format \u2014 pehle kya dikhega</label>\n      <select class="txt" id="monetagFormat">\n        <option value="end">Video Ad (safe \u2014 user app me hi rehta hai)</option>\n        <option value="pop">Rewarded Popup pehle (zyada CPM \u2014 user advertiser site par jata hai)</option>\n      </select>\n      <p class="muted">Popup ON karne se pehle Monetag dashboard me apne zone par Rewarded Popup format enable karo. Popup fail ho to video ad chalega. Beech wale ads (interstitial) hamesha video hi rahenge.</p>\n      <label class="f">Monetag Popup Zone ID (sirf agar popup ka alag zone bana ho)</label>\n      <input class="txt" id="monetagPopupZoneId" placeholder="khali = upar wala main zone hi use hoga">\n      <label class="f">GigaPub Project ID</label>\n      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">\n      <label class="f">Adsgram Block ID (Reward block)</label>\n      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">\n\n      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>\n      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>\n\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Ad dekhne par bonus tokens</label>\n          <input class="txt" id="adRewardTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Roz max ads per user</label>\n          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Game result par "Double tokens" ad \u2014 max extra tokens</label>\n          <input class="txt" id="adDoubleMaxTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Daily Ad Task \u2014 har kitne ads par bonus (sab players ke liye)</label>\n          <input class="txt" id="adTaskGoal" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Daily Ad Task bonus tokens (har milestone par)</label>\n          <input class="txt" id="adTaskBonusTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Do ads ke beech wait (seconds)</label>\n          <input class="txt" id="adRewardCooldownSec" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Har kitne games ke baad beech wala ad</label>\n          <input class="txt" id="adInterstitialEvery" type="number" min="0">\n        </div>\n      </div>\n\n      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>\n      <p class="muted" id="adsMsg"></p>\n\n      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>\n      <pre class="hint" id="postbackUrl">\u2026</pre>\n      <p class="muted" id="postbackState"></p>\n\n      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>\n      <div class="stat-grid" id="adStats"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Pending Payouts</h2>\n      <div id="payouts"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Ban / Unban user</h2>\n      <div class="row2">\n        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />\n        <button class="btn" id="banBtn" style="width:auto">Ban</button>\n        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>\n      </div>\n    </div>\n\n    <div class="panel">\n      <h2>Broadcast</h2>\n      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>\n      <button class="btn" id="sendBroadcast">Send to all</button>\n      <p class="muted" id="broadcastRes"></p>\n    </div>\n  </div>\n\n  <script src="/js/admin.js"></script>\n</body>\n</html>\n', "/admin.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1" />\n  <title>Game Hub \u2014 Admin</title>\n  <link rel="stylesheet" href="/css/styles.css" />\n  <style>\n    body { padding: 16px; }\n    .panel { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }\n    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }\n    .stat-box { background: rgba(255,255,255,.05); border-radius: 10px; padding: 12px; }\n    .stat-box b { font-size: 20px; color: var(--accent); display: block; }\n    .payout { border-bottom: 1px solid rgba(255,255,255,.08); padding: 10px 0; }\n    .row2 { display: flex; gap: 8px; }\n    .row2 .btn { margin-top: 0; }\n    h2 { margin: 0 0 10px; font-size: 16px; }\n    .muted { color: var(--hint); font-size: 13px; }\n    .login { max-width: 360px; margin: 60px auto; }\n    label.f { display: block; font-size: 13px; color: var(--hint); margin-top: 10px; }\n    select.txt { appearance: none; }\n    pre.hint {\n      background: rgba(255,255,255,.05); border-radius: 8px; padding: 10px;\n      font-size: 11px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;\n    }\n    .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }\n  </style>\n</head>\n<body>\n  <div id="login" class="login panel">\n    <h2>\u{1F510} Admin Login</h2>\n    <input class="txt" id="secret" type="password" placeholder="Admin password" />\n    <button class="btn" id="loginBtn">Login</button>\n    <p class="muted" id="loginErr"></p>\n  </div>\n\n  <div id="app" class="hidden">\n    <h2>\u{1F3AE} Game Hub Admin</h2>\n\n    <div class="panel">\n      <h2>Dashboard</h2>\n      <div class="stat-grid" id="stats"></div>\n      <button class="btn ghost" id="refresh">Refresh</button>\n    </div>\n\n    <div class="panel">\n      <h2>Weekly Prize Pool (Top 10)</h2>\n      <p class="muted" id="prizeSplitInfo">Pool auto Top 10 me split hota hai \u2014 #1 ko sabse zyada, #10 ko sabse kam. Jaise \u20B9500 pool = #1 \u20B9150, #2 \u20B9100, #3 \u20B965, #4 \u20B950, #5 \u20B935, #6 \u20B930, #7 \u20B925, #8 \u20B920, #9 \u20B915, #10 \u20B910.</p>\n      <div class="row2">\n        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />\n        <button class="btn" id="setPrize" style="width:auto">Set</button>\n      </div>\n      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>\n    </div>\n\n    <div class="panel">\n      <h2>\u{1F4B0} Ads Settings (Income)</h2>\n      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao\n      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>\n\n      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>\n\n      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>\n      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">\n      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).\n      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>\n\n      <label class="f">Monetag Zone ID (main zone, digits)</label>\n      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">\n      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>\n      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">\n      <label class="f">Rewarded Format \u2014 pehle kya dikhega</label>\n      <select class="txt" id="monetagFormat">\n        <option value="end">Video Ad (safe \u2014 user app me hi rehta hai)</option>\n        <option value="pop">Rewarded Popup pehle (zyada CPM \u2014 user advertiser site par jata hai)</option>\n      </select>\n      <p class="muted">Popup ON karne se pehle Monetag dashboard me apne zone par Rewarded Popup format enable karo. Popup fail ho to video ad chalega. Beech wale ads (interstitial) hamesha video hi rahenge.</p>\n      <label class="f">Monetag Popup Zone ID (sirf agar popup ka alag zone bana ho)</label>\n      <input class="txt" id="monetagPopupZoneId" placeholder="khali = upar wala main zone hi use hoga">\n      <label class="f">GigaPub Project ID</label>\n      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">\n      <label class="f">Adsgram Block ID (Reward block)</label>\n      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">\n\n      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>\n      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>\n\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Ad dekhne par bonus tokens</label>\n          <input class="txt" id="adRewardTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Roz max ads per user</label>\n          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Game result par "Double tokens" ad \u2014 max extra tokens</label>\n          <input class="txt" id="adDoubleMaxTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Daily Ad Task \u2014 har kitne ads par bonus (sab players ke liye)</label>\n          <input class="txt" id="adTaskGoal" type="number" min="0">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Daily Ad Task bonus tokens (har milestone par)</label>\n          <input class="txt" id="adTaskBonusTokens" type="number" min="0">\n        </div>\n        <div style="flex:1">\n        </div>\n      </div>\n      <div class="row2" style="margin-top:10px">\n        <div style="flex:1">\n          <label class="f">Do ads ke beech wait (seconds)</label>\n          <input class="txt" id="adRewardCooldownSec" type="number" min="0">\n        </div>\n        <div style="flex:1">\n          <label class="f">Har kitne games ke baad beech wala ad</label>\n          <input class="txt" id="adInterstitialEvery" type="number" min="0">\n        </div>\n      </div>\n\n      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>\n      <p class="muted" id="adsMsg"></p>\n\n      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>\n      <pre class="hint" id="postbackUrl">\u2026</pre>\n      <p class="muted" id="postbackState"></p>\n\n      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>\n      <div class="stat-grid" id="adStats"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Pending Payouts</h2>\n      <div id="payouts"></div>\n    </div>\n\n    <div class="panel">\n      <h2>Ban / Unban user</h2>\n      <div class="row2">\n        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />\n        <button class="btn" id="banBtn" style="width:auto">Ban</button>\n        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>\n      </div>\n    </div>\n\n    <div class="panel">\n      <h2>Broadcast</h2>\n      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>\n      <button class="btn" id="sendBroadcast">Send to all</button>\n      <p class="muted" id="broadcastRes"></p>\n    </div>\n  </div>\n\n  <script src="/js/admin.js"></script>\n</body>\n</html>\n', "/css/styles.css": '/* ============================================================\n   GAME HUB \u2014 Neon Arcade theme\n   Dark gaming look that stays the same in Telegram light/dark mode:\n   animated gradient orbs, glass cards, glow buttons, bouncing icons,\n   confetti, 3D memory cards, podium leaderboard. No external assets.\n   Placed at the end is a prefers-reduced-motion guard.\n   ============================================================ */\n:root {\n  --bg: #070812;\n  --card: rgba(255,255,255,.06);\n  --card-solid: #151830;\n  --text: #f5f6ff;\n  --hint: #9aa3c7;\n  --accent: #8b5cf6;\n  --accent2: #ec4899;\n  --gold: #fbbf24;\n  --ok: #22c55e;\n  --danger: #fb4d6d;\n  --accent-text: #ffffff;\n}\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\nbody {\n  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;\n  background:\n    radial-gradient(700px 400px at 15% -5%, rgba(124,58,237,.28), transparent 60%),\n    radial-gradient(600px 380px at 90% 12%, rgba(236,72,153,.18), transparent 60%),\n    radial-gradient(500px 500px at 50% 110%, rgba(37,99,235,.16), transparent 60%),\n    var(--bg);\n  color: var(--text); padding-bottom: 110px; min-height: 100vh;\n  overflow-x: hidden;\n}\n.hidden { display: none !important; }\n\n/* ---------- Animated background orbs ---------- */\n.bg-orbs { position: fixed; inset: 0; overflow: hidden; z-index: -1; pointer-events: none; }\n.orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; }\n.orb1 { width: 280px; height: 280px; background: #7c3aed; top: -80px; left: -60px; animation: orbFloat 11s ease-in-out infinite; }\n.orb2 { width: 240px; height: 240px; background: #db2777; top: 30%; right: -90px; animation: orbFloat 14s ease-in-out infinite reverse; }\n.orb3 { width: 200px; height: 200px; background: #2563eb; bottom: -70px; left: 25%; animation: orbFloat 17s ease-in-out infinite; }\n@keyframes orbFloat {\n  0%,100% { transform: translate(0,0) scale(1); }\n  50% { transform: translate(30px,40px) scale(1.15); }\n}\n\n/* ---------- Loader ---------- */\n.loader { padding: 70px 20px; text-align: center; color: var(--hint); font-size: 16px; }\n.loader-ico { font-size: 54px; margin-bottom: 12px; animation: loaderBounce 1s ease-in-out infinite; }\n@keyframes loaderBounce {\n  0%,100% { transform: translateY(0) rotate(-4deg); }\n  50% { transform: translateY(-16px) rotate(5deg); }\n}\n\n/* ---------- Header ---------- */\n.header {\n  display: flex; align-items: center; justify-content: space-between; gap: 10px;\n  padding: 12px 14px; position: sticky; top: 0; z-index: 10;\n  background: linear-gradient(120deg, rgba(10,13,30,.94), rgba(19,24,54,.88) 55%, rgba(10,13,30,.94));\n  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1.5px solid rgba(139,92,246,.45);\n  box-shadow: 0 10px 26px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12);\n}\n.brand { font-weight: 800; font-size: 19px; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; }\n.brand-ico {\n  width: 40px; height: 40px; border-radius: 12px; font-size: 22px; flex-shrink: 0;\n  display: inline-flex; align-items: center; justify-content: center;\n  background: linear-gradient(140deg, var(--accent), var(--accent2));\n  border: 1.5px solid rgba(255,255,255,.35);\n  box-shadow: 0 0 16px rgba(168,85,247,.65), inset 0 2px 5px rgba(255,255,255,.4), inset 0 -4px 8px rgba(0,0,0,.35);\n  animation: wiggle 2.6s ease-in-out infinite;\n}\n.brand-hub {\n  background: linear-gradient(90deg, #c084fc, #f472b6, #fbbf24);\n  -webkit-background-clip: text; background-clip: text; color: transparent;\n}\n@keyframes wiggle {\n  0%,100% { transform: rotate(0deg) scale(1); }\n  25% { transform: rotate(-8deg) scale(1.12); }\n  75% { transform: rotate(8deg) scale(1.12); }\n}\n.stats { display: flex; gap: 10px; }\n.stat {\n  text-align: center; border-radius: 16px; padding: 7px 12px; min-width: 74px;\n  background: linear-gradient(160deg, rgba(255,255,255,.13), rgba(255,255,255,.04));\n  border: 1.5px solid rgba(251,191,36,.4);\n  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 4px 14px rgba(0,0,0,.35);\n}\n.stat:last-child { border-color: rgba(168,85,247,.5); }\n.stat-val { display: block; font-weight: 800; font-size: 16px; color: var(--gold); }\n.stat-val.weekly { color: #38bdf8; }\n.stat-lbl { font-size: 10px; color: var(--hint); text-transform: uppercase; letter-spacing: .8px; }\n.coin-pop { animation: coinPop .5s ease; }\n@keyframes coinPop {\n  0% { transform: scale(1); }\n  40% { transform: scale(1.45) rotate(4deg); }\n  100% { transform: scale(1); }\n}\n\n/* ---------- Layout / screens ---------- */\n.main { padding: 16px 14px; max-width: 520px; margin: 0 auto; }\n.screen { animation: screenIn .35s cubic-bezier(.2,.9,.3,1.2); }\n@keyframes screenIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }\n\n/* ---------- Hero ---------- */\n.hero {\n  display: flex; align-items: center; gap: 14px; text-align: left;\n  padding: 18px 16px; margin-bottom: 12px;\n  clip-path: polygon(20px 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%, 0 20px);\n  background:\n    linear-gradient(120deg, rgba(251,191,36,.20), rgba(139,92,246,.30) 45%, rgba(236,72,153,.26));\n  background-size: 200% 200%; animation: gradientMove 7s ease infinite;\n  box-shadow: inset 0 0 0 1.5px rgba(251,191,36,.4), inset 0 1px 0 rgba(255,255,255,.18);\n}\n.hero-trophy { font-size: 52px; flex-shrink: 0; animation: trophyBounce 1.6s ease-in-out infinite; filter: drop-shadow(0 6px 14px rgba(251,191,36,.55)); }\n@keyframes gradientMove { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }\n.hero-title { font-size: 22px; font-weight: 900; letter-spacing: .2px; text-shadow: 0 2px 14px rgba(0,0,0,.45); }\n.hero-sub { color: #ffe9b8; font-size: 13px; margin-top: 5px; line-height: 1.45; }\n.hero-sub b { color: var(--gold); }\n\n/* ---------- Cards ---------- */\n.card {\n  background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04));\n  border: 1px solid rgba(255,255,255,.11); border-radius: 20px; padding: 18px; margin-bottom: 14px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);\n}\n\n/* ---------- Game cards ---------- */\n.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }\n.game-card {\n  --g1: #8b5cf6; --g2: #ec4899;\n  position: relative; overflow: hidden; cursor: pointer; text-align: center;\n  border-radius: 22px; padding: 20px 14px 16px;\n  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));\n  border: 1px solid rgba(255,255,255,.13);\n  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px), calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px);\n  box-shadow: 0 12px 28px rgba(0,0,0,.4), inset 0 0 0 1.5px color-mix(in srgb, var(--g1) 55%, transparent), inset 0 1px 0 rgba(255,255,255,.14);\n  animation: fadeUp .5s cubic-bezier(.2,.9,.3,1.15) both;\n  transition: transform .12s ease, box-shadow .12s ease;\n}\n.game-card::before {\n  content: ""; position: absolute; inset: 0 0 auto 0; height: 5px;\n  background: linear-gradient(90deg, var(--g1), var(--g2));\n}\n.game-card::after {\n  content: ""; position: absolute; top: -60%; left: -80%; width: 55%; height: 220%;\n  background: linear-gradient(100deg, transparent, rgba(255,255,255,.16), transparent);\n  transform: rotate(18deg); animation: sheen 3.4s ease-in-out infinite;\n}\n@keyframes sheen { 0%,72% { left: -80%; } 100% { left: 135%; } }\n.game-card:active { transform: scale(.95); box-shadow: 0 4px 14px rgba(0,0,0,.5); }\n.game-quiz { --g1: #8b5cf6; --g2: #6366f1; }\n.game-tap { --g1: #2563eb; --g2: #06b6d4; }\n.game-memory { --g1: #f59e0b; --g2: #fbbf24; }\n.game-ludo { --g1: #ec4899; --g2: #8b5cf6; }\n.game-carrom { --g1: #d97706; --g2: #38bdf8; }\n.game-penalty { --g1: #2563eb; --g2: #22c55e; }\n.game-game2048 { --g1: #f59e0b; --g2: #ef4444; }\n.game-trex { --g1: #22c55e; --g2: #84cc16; }\n.game-aim { --g1: #f43f5e; --g2: #f97316; }\n.game-card .ico { font-size: 44px; display: inline-block; animation: floaty 2.4s ease-in-out infinite; filter: drop-shadow(0 6px 10px rgba(0,0,0,.45)); }\n@keyframes floaty { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-7px) rotate(3deg); } }\n.game-card .name { font-weight: 800; font-size: 16px; margin-top: 8px; }\n.game-card .desc { font-size: 12px; color: var(--hint); margin-top: 4px; min-height: 30px; }\n.play-pill {\n  display: block; margin-top: 12px; padding: 10px 16px;\n  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%);\n  background: linear-gradient(90deg, var(--g1), var(--g2)); color: #fff;\n  font-size: 13px; font-weight: 900; letter-spacing: .6px;\n  box-shadow: 0 6px 18px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.35);\n  text-shadow: 0 1px 4px rgba(0,0,0,.4);\n}\n@keyframes fadeUp { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }\n\n/* ---------- Buttons ---------- */\n.btn {\n  position: relative; overflow: hidden;\n  display: inline-block; width: 100%; margin-top: 10px;\n  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;\n  border: none; border-radius: 16px; padding: 14px 18px; font-size: 15px; font-weight: 800;\n  cursor: pointer; box-shadow: 0 8px 22px rgba(139,92,246,.45);\n  transition: transform .1s ease, box-shadow .1s ease, opacity .15s;\n}\n.btn:active { transform: scale(.96); }\n.btn:disabled { opacity: .45; box-shadow: none; }\n.btn.ghost {\n  background: rgba(255,255,255,.06); border: 1.5px solid var(--accent); color: #c4b5fd;\n  box-shadow: none; backdrop-filter: blur(6px);\n}\n.btn-gold {\n  background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #3a2503;\n  box-shadow: 0 8px 24px rgba(251,191,36,.45); animation: pulseGlow 1.6s ease-in-out infinite;\n}\n@keyframes pulseGlow {\n  0%,100% { box-shadow: 0 8px 22px rgba(251,191,36,.35); transform: scale(1); }\n  50% { box-shadow: 0 8px 34px rgba(251,191,36,.65); transform: scale(1.025); }\n}\n.pulse-glow { animation: pulseGlow 1.6s ease-in-out infinite; }\n\n/* ---------- Tabs ---------- */\n.tabs {\n  display: flex; gap: 6px; padding: 5px; border-radius: 999px; margin-bottom: 14px;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);\n}\n.tab {\n  flex: 1; padding: 10px; border-radius: 999px; border: none; background: transparent;\n  color: var(--hint); font-weight: 700; font-size: 14px; cursor: pointer; transition: all .18s ease;\n}\n.tab.active {\n  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;\n  box-shadow: 0 4px 16px rgba(139,92,246,.5); transform: scale(1.03);\n}\n\n/* ---------- Leaderboard ---------- */\n.board .row {\n  display: flex; align-items: center; gap: 11px; padding: 12px 14px; margin-bottom: 9px;\n  background: linear-gradient(160deg, rgba(255,255,255,.08), rgba(255,255,255,.03));\n  border: 1px solid rgba(255,255,255,.1); border-radius: 18px;\n  animation: rowIn .45s cubic-bezier(.2,.9,.3,1.1) both;\n}\n@keyframes rowIn { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }\n.board .row.top1 {\n  background: linear-gradient(120deg, rgba(251,191,36,.30), rgba(245,158,11,.14));\n  border: 1.5px solid rgba(251,191,36,.7); box-shadow: 0 6px 24px rgba(251,191,36,.25);\n}\n.board .row.top2 {\n  background: linear-gradient(120deg, rgba(203,213,225,.26), rgba(148,163,184,.10));\n  border: 1.5px solid rgba(203,213,225,.55);\n}\n.board .row.top3 {\n  background: linear-gradient(120deg, rgba(217,119,6,.28), rgba(180,83,9,.12));\n  border: 1.5px solid rgba(226,164,110,.55);\n}\n.board .rk { width: 36px; font-weight: 900; color: var(--gold); text-align: center; font-size: 17px; flex-shrink: 0; }\n.board .row.top1 .rk { animation: trophyBounce 1.4s ease-in-out infinite; display: inline-block; }\n@keyframes trophyBounce { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.18); } }\n.avatar {\n  --av: 260;\n  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;\n  display: flex; align-items: center; justify-content: center;\n  font-weight: 900; font-size: 17px; color: #fff;\n  background: linear-gradient(135deg, hsl(var(--av),85%,58%), hsl(calc(var(--av) + 45),85%,44%));\n  border: 2px solid rgba(255,255,255,.35); box-shadow: 0 4px 12px rgba(0,0,0,.4);\n  text-transform: uppercase;\n}\n.board .nm { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.board .nm small { color: var(--hint); display: block; font-size: 12px; font-weight: 400; }\n.board .tk { font-weight: 800; color: var(--gold); white-space: nowrap; }\n.prize-banner {\n  background: linear-gradient(130deg, rgba(251,191,36,.22), rgba(236,72,153,.18), rgba(139,92,246,.22));\n  background-size: 200% 200%; animation: gradientMove 6s ease infinite;\n  border: 1.5px solid rgba(251,191,36,.55); border-radius: 20px; padding: 16px 12px;\n  margin-bottom: 14px; font-size: 13px; line-height: 1.65; text-align: center;\n  box-shadow: 0 8px 26px rgba(251,191,36,.16);\n}\n.prize-amt { color: var(--gold); font-weight: 900; font-size: 14px; white-space: nowrap; }\n\n.join {\n  border: 1.5px solid rgba(251,191,36,.65); text-align: center; font-weight: 700;\n  background: linear-gradient(130deg, rgba(251,191,36,.20), rgba(139,92,246,.16), rgba(255,255,255,.05));\n}\n.join a {\n  display: inline-block; margin-top: 8px; padding: 8px 20px; border-radius: 999px;\n  background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #3a2503;\n  font-weight: 900; text-decoration: none; box-shadow: 0 6px 18px rgba(251,191,36,.4);\n}\n\n/* ---------- Bottom nav (floating glass pill) ---------- */\n.nav {\n  position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));\n  display: flex; padding: 7px; border-radius: 24px; z-index: 10; max-width: 520px; margin: 0 auto;\n  background: linear-gradient(150deg, rgba(24,28,58,.92), rgba(10,12,28,.94));\n  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);\n  clip-path: polygon(22px 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%, 0 22px);\n  border: 1px solid rgba(255,255,255,.14); box-shadow: 0 14px 36px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.14);\n}\n.nav-btn {\n  flex: 1; background: transparent; border: none; color: var(--hint); padding: 8px 4px;\n  font-size: 12px; font-weight: 700; cursor: pointer; border-radius: 17px;\n  display: flex; flex-direction: column; align-items: center; gap: 2px; transition: all .18s ease;\n}\n.nav-btn .nav-ico { font-size: 21px; line-height: 1.2; }\n.nav-btn.active {\n  color: #fff; background: linear-gradient(90deg, var(--accent), var(--accent2));\n  box-shadow: 0 6px 18px rgba(139,92,246,.55);\n}\n.nav-btn.active .nav-ico { animation: navBounce .45s cubic-bezier(.2,.9,.3,1.4); }\n@keyframes navBounce { 0% { transform: scale(.6) translateY(4px); } 60% { transform: scale(1.3) translateY(-3px); } 100% { transform: scale(1); } }\n\n/* ---------- Toast ---------- */\n.toast {\n  position: fixed; bottom: 105px; left: 50%; transform: translateX(-50%);\n  background: rgba(21,24,48,.96); border: 1.5px solid var(--accent); color: var(--text);\n  padding: 13px 20px; border-radius: 999px; z-index: 30; font-weight: 700; font-size: 14px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 0 4px rgba(139,92,246,.15);\n  max-width: 90%; text-align: center; animation: toastIn .3s cubic-bezier(.2,.9,.3,1.3);\n}\n@keyframes toastIn { from { opacity: 0; transform: translate(-50%,16px) scale(.9); } to { opacity: 1; transform: translate(-50%,0) scale(1); } }\n\n/* ---------- Quiz ---------- */\n.q {\n  background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04));\n  border: 1px solid rgba(255,255,255,.12); border-radius: 20px; padding: 16px; margin-bottom: 12px;\n  animation: fadeUp .45s cubic-bezier(.2,.9,.3,1.1) both; box-shadow: 0 8px 22px rgba(0,0,0,.3);\n}\n.q .qt { font-weight: 800; font-size: 16px; margin-bottom: 12px; }\n.opt {\n  display: block; padding: 12px 14px; border-radius: 14px; margin-bottom: 9px; cursor: pointer;\n  background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.09);\n  font-weight: 600; transition: transform .1s ease, background .15s, border-color .15s;\n}\n.opt:active { transform: scale(.97); }\n.opt.sel {\n  border-color: var(--gold); color: #fff;\n  background: linear-gradient(90deg, rgba(139,92,246,.55), rgba(236,72,153,.45));\n  box-shadow: 0 4px 16px rgba(139,92,246,.45); animation: optPop .3s cubic-bezier(.2,.9,.3,1.4);\n}\n.opt.sel::after { content: " \u2713"; color: var(--gold); font-weight: 900; }\n@keyframes optPop { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }\n\n/* ---------- Tap Frenzy ---------- */\n.timer { text-align: center; font-size: 46px; font-weight: 900; color: var(--gold); text-shadow: 0 4px 18px rgba(251,191,36,.4); }\n.timer.danger { color: var(--danger); animation: dangerPulse .5s ease-in-out infinite; }\n@keyframes dangerPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.14); } }\n.timebar { height: 12px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; margin: 8px 10px 4px; border: 1px solid rgba(255,255,255,.1); }\n.timebar > div { height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #fbbf24); transition: width .08s linear; }\n.timebar > div.danger { background: linear-gradient(90deg, #f43f5e, #fb7185); }\n.tapcount { text-align: center; font-size: 26px; font-weight: 800; color: #38bdf8; margin-top: 6px; }\n.tapcount.bump { animation: countBump .22s ease; }\n@keyframes countBump { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }\n.tap-wrap { position: relative; width: 220px; height: 220px; margin: 26px auto; }\n.tap-btn {\n  position: absolute; inset: 6px; border-radius: 50%; border: none; cursor: pointer; z-index: 2;\n  background: radial-gradient(circle at 35% 30%, #f0abfc, #a855f7 45%, #ec4899 100%);\n  color: #fff; font-size: 26px; font-weight: 900; letter-spacing: 1px;\n  box-shadow: 0 16px 40px rgba(236,72,153,.5), inset 0 -8px 20px rgba(0,0,0,.25), inset 0 6px 14px rgba(255,255,255,.35);\n  transition: transform .07s ease; user-select: none; touch-action: manipulation;\n}\n.tap-btn::before {\n  content: ""; position: absolute; inset: -6px; border-radius: 50%;\n  border: 3px solid rgba(240,171,252,.65); animation: ringPulse 1.15s ease-out infinite;\n}\n.tap-btn::after {\n  content: ""; position: absolute; inset: -6px; border-radius: 50%;\n  border: 3px solid rgba(251,191,36,.5); animation: ringPulse 1.15s ease-out .57s infinite;\n}\n@keyframes ringPulse { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }\n.tap-btn:active { transform: scale(.92); }\n.tap-btn:disabled { opacity: .55; filter: grayscale(.5); }\n.tap-btn:disabled::before, .tap-btn:disabled::after { display: none; }\n.tap-ripple {\n  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; border-radius: 50%;\n  border: 3px solid rgba(250,204,21,.85); pointer-events: none; z-index: 1;\n  transform: translate(-50%,-50%); animation: rippleExpand .5s ease-out forwards;\n}\n@keyframes rippleExpand { from { width: 50px; height: 50px; opacity: 1; } to { width: 220px; height: 220px; opacity: 0; } }\n\n/* ---------- Memory (3D flip cards) ---------- */\n.mem-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; max-width: 360px; margin: 6px auto; }\n.mem-card { aspect-ratio: 1; perspective: 600px; cursor: pointer; user-select: none; animation: fadeUp .4s ease both; }\n.mem-inner { position: relative; width: 100%; height: 100%; transition: transform .45s cubic-bezier(.3,.7,.3,1.2); transform-style: preserve-3d; }\n.mem-card.flip .mem-inner { transform: rotateY(180deg); }\n.mem-face {\n  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;\n  border-radius: 14px; backface-visibility: hidden; -webkit-backface-visibility: hidden;\n  font-size: 27px; box-shadow: 0 6px 16px rgba(0,0,0,.35);\n}\n.mem-front {\n  background: linear-gradient(150deg, #06b6d4, #8b5cf6); color: rgba(255,255,255,.92);\n  border: 1.5px solid rgba(255,255,255,.3); animation: frontGlow 2.2s ease-in-out infinite;\n}\n@keyframes frontGlow { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }\n.mem-back {\n  background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.06));\n  border: 1.5px solid rgba(255,255,255,.22); transform: rotateY(180deg);\n}\n.mem-card.done { animation: matchPop .5s ease forwards; pointer-events: none; }\n@keyframes matchPop {\n  0% { transform: scale(1); opacity: 1; }\n  45% { transform: scale(1.18) rotate(3deg); opacity: 1; }\n  100% { transform: scale(.4) rotate(10deg); opacity: 0; }\n}\n.mem-hud {\n  text-align: center; font-weight: 800; font-size: 15px; color: #67e8f9;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);\n  border-radius: 999px; padding: 8px 14px; margin-bottom: 12px; animation: fadeUp .4s ease both;\n}\n\n/* ---------- Result + confetti ---------- */\n.result {\n  position: relative; overflow: hidden; text-align: center; margin-top: 12px;\n  background: linear-gradient(160deg, rgba(255,255,255,.11), rgba(255,255,255,.04));\n  border: 1.5px solid rgba(34,197,94,.45); border-radius: 24px; padding: 26px 18px 20px;\n  box-shadow: 0 14px 38px rgba(0,0,0,.45); animation: resultIn .45s cubic-bezier(.2,.9,.3,1.25) both;\n}\n@keyframes resultIn { from { opacity: 0; transform: scale(.85) translateY(18px); } to { opacity: 1; transform: scale(1) translateY(0); } }\n.result-ico { font-size: 52px; display: inline-block; animation: trophyBounce 1.3s ease-in-out infinite; filter: drop-shadow(0 8px 16px rgba(251,191,36,.45)); }\n.result .big { font-size: 34px; font-weight: 900; color: var(--gold); margin-top: 4px; text-shadow: 0 4px 18px rgba(251,191,36,.35); }\n.result .score-line { color: var(--hint); font-size: 14px; font-weight: 700; }\n.confetti-box { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }\n.confetti-piece {\n  position: absolute; top: 34%; width: 9px; height: 14px; border-radius: 3px; opacity: 0;\n  animation: confettiFall 1.35s ease-out forwards;\n}\n@keyframes confettiFall {\n  0% { opacity: 1; transform: translate(0,0) rotate(0deg) scale(1); }\n  100% { opacity: 0; transform: translate(var(--dx,0px), 230px) rotate(var(--rot,180deg)) scale(.7); }\n}\n.back { margin-top: 14px; }\ninput.txt {\n  width: 100%; padding: 13px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,.18);\n  background: rgba(255,255,255,.06); color: var(--text); margin-top: 8px; font-size: 13px;\n}\n\n/* ---------- Profile ---------- */\n.profile-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }\n.avatar-lg {\n  --av: 280;\n  width: 62px; height: 62px; border-radius: 50%; flex-shrink: 0;\n  display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 900; color: #fff;\n  background: linear-gradient(135deg, hsl(var(--av),85%,58%), hsl(calc(var(--av) + 45),85%,44%));\n  border: 2.5px solid rgba(255,255,255,.4); box-shadow: 0 8px 22px rgba(0,0,0,.45); text-transform: uppercase;\n}\n.profile-name { font-size: 19px; font-weight: 900; }\n.profile-uname { color: var(--hint); font-size: 13px; }\n.stat-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }\n.tile {\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.11); border-radius: 16px;\n  padding: 12px; text-align: center; animation: fadeUp .4s ease both;\n}\n.tile .tv { font-size: 20px; font-weight: 900; color: var(--gold); display: block; }\n.tile .tl { font-size: 11px; color: var(--hint); text-transform: uppercase; letter-spacing: .6px; }\n.chip {\n  display: inline-block; margin: 2px 2px 2px 0; padding: 4px 10px; border-radius: 999px;\n  background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.4);\n  color: var(--gold); font-size: 12px; font-weight: 800;\n}\n\n/* ---------- Ads ---------- */\n.ad-reward {\n  border: 1.5px solid rgba(139,92,246,.65); text-align: center; position: relative; overflow: hidden;\n  background: linear-gradient(150deg, rgba(139,92,246,.22), rgba(236,72,153,.14), rgba(255,255,255,.05));\n}\n.ad-reward::after {\n  content: ""; position: absolute; top: -60%; left: -80%; width: 50%; height: 220%;\n  background: linear-gradient(100deg, transparent, rgba(255,255,255,.13), transparent);\n  transform: rotate(18deg); animation: sheen 4.2s ease-in-out infinite;\n}\n.ad-title { font-weight: 900; font-size: 17px; margin-bottom: 6px; }\n.ad-sub { color: #cfd3ee; font-size: 13px; margin: 0; line-height: 1.5; position: relative; z-index: 1; }\n.ad-slot { margin: 14px 0; text-align: center; }\n.ad-label {\n  font-size: 10px; letter-spacing: 1.8px; color: var(--hint);\n  text-transform: uppercase; margin-bottom: 5px;\n}\n.ad-slot .ad-content { display: flex; justify-content: center; }\n.house-ad {\n  background: linear-gradient(150deg, rgba(255,255,255,.08), rgba(255,255,255,.03));\n  border: 1.5px dashed var(--accent); border-radius: 16px; padding: 16px; width: 100%;\n}\n.ad-task-bar { height: 12px; background: rgba(255,255,255,.09); border-radius: 999px; margin: 12px 0; overflow: hidden; border: 1px solid rgba(255,255,255,.12); }\n.ad-task-bar > div {\n  height: 100%; width: 0%; border-radius: 999px; transition: width .45s cubic-bezier(.2,.9,.3,1.1);\n  background: linear-gradient(90deg, #22c55e, #fbbf24, #ec4899);\n  background-size: 200% 100%; animation: taskShimmer 1.8s linear infinite;\n}\n@keyframes taskShimmer { from { background-position: 0% 0; } to { background-position: 200% 0; } }\n#claimAdTaskBtn:disabled { opacity: .5; }\n.result .btn { margin-top: 10px; }\n\n\n/* ---------- Quick action tiles (useful shortcuts, sab players ke liye) ---------- */\n.quick-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 14px; }\n.quick-tile {\n  border: 1.5px solid rgba(255,255,255,.13); border-radius: 16px; padding: 11px 4px 9px;\n  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));\n  color: var(--text); font: inherit; cursor: pointer; text-align: center;\n  transition: transform .1s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 6px 16px rgba(0,0,0,.3);\n}\n.quick-tile:active { transform: scale(.93); }\n.quick-tile .quick-ico { font-size: 23px; display: block; animation: floaty 2.6s ease-in-out infinite; }\n.quick-tile:nth-child(2) .quick-ico { animation-delay: .4s; }\n.quick-tile:nth-child(3) .quick-ico { animation-delay: .8s; }\n.quick-tile:nth-child(4) .quick-ico { animation-delay: 1.2s; }\n.quick-lbl { font-size: 10.5px; font-weight: 800; display: block; margin-top: 4px; }\n\n/* ---------- Ludo Sprint ---------- */\n.ludo-board {\n  position: relative; aspect-ratio: 1; max-width: 340px; margin: 12px auto;\n  border-radius: 18px; overflow: hidden;\n  background: linear-gradient(160deg, #161c3d, #0a0d20);\n  border: 1.5px solid rgba(255,255,255,.16);\n  box-shadow: inset 0 0 0 2px rgba(139,92,246,.25), 0 12px 30px rgba(0,0,0,.45);\n}\n.ludo-cells { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(6,1fr); grid-template-rows: repeat(6,1fr); }\n.ludo-cell {\n  border: 1px solid rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center;\n  font-size: 9px; color: var(--hint); font-weight: 800;\n}\n.ludo-cell.alt { background: rgba(255,255,255,.045); }\n.ludo-cell.start { background: rgba(34,197,94,.20); color: #86efac; }\n.ludo-cell.finish { background: rgba(251,191,36,.28); color: var(--gold); font-size: 15px; }\n.ludo-pawn {\n  position: absolute; width: 27px; height: 27px; border-radius: 50%; z-index: 3;\n  display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff;\n  border: 2px solid rgba(255,255,255,.8); box-shadow: 0 4px 12px rgba(0,0,0,.55);\n  transform: translate(-50%,-50%); transition: left .3s ease, top .3s ease;\n}\n.ludo-pawn.me { background: radial-gradient(circle at 35% 30%, #f0abfc, #d946ef 55%, #9333ea); }\n.ludo-pawn.cpu { background: radial-gradient(circle at 35% 30%, #7dd3fc, #2563eb 55%, #1d4ed8); }\n.ludo-hud { text-align: center; }\n.ludo-dice { font-size: 56px; display: inline-block; filter: drop-shadow(0 8px 16px rgba(0,0,0,.5)); }\n.ludo-dice.rolling { animation: diceShake .12s linear infinite; }\n@keyframes diceShake { 0% { transform: rotate(-10deg) scale(1.1); } 50% { transform: rotate(9deg) scale(.93); } 100% { transform: rotate(-6deg) scale(1.12); } }\n.ludo-msg { text-align: center; font-weight: 800; font-size: 15px; min-height: 22px; margin-top: 4px; }\n\n/* ---------- Carrom Board ---------- */\n.carrom-hud {\n  text-align: center; font-weight: 800; font-size: 14px; color: #fcd9a8;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.13);\n  border-radius: 999px; padding: 8px 14px; margin-bottom: 12px;\n}\n.carrom-board {\n  position: relative; aspect-ratio: 1; max-width: 350px; margin: 10px auto;\n  border-radius: 16px; overflow: hidden; touch-action: none; user-select: none;\n  background: radial-gradient(circle at 50% 50%, #3a2417 0%, #21150d 58%, #120b06 100%);\n  border: 4px solid #9a6530;\n  box-shadow: inset 0 0 40px rgba(0,0,0,.75), 0 14px 34px rgba(0,0,0,.5);\n}\n.carrom-board::before {\n  content: ""; position: absolute; inset: 9%; border: 2px solid rgba(251,191,36,.35); border-radius: 8px; pointer-events: none;\n}\n.carrom-pocket {\n  position: absolute; width: 11.5%; aspect-ratio: 1; border-radius: 50%; z-index: 1;\n  transform: translate(-50%,-50%);\n  background: radial-gradient(circle, #000 52%, #2c1c0e 78%, #c9974f 100%);\n  border: 2px solid #c9974f; box-shadow: inset 0 3px 8px rgba(0,0,0,.9);\n}\n.carrom-center {\n  position: absolute; left: 50%; top: 50%; width: 23%; aspect-ratio: 1; border-radius: 50%;\n  transform: translate(-50%,-50%); border: 2.5px solid rgba(251,191,36,.8);\n  background: radial-gradient(circle, rgba(251,191,36,.22), transparent 70%);\n  box-shadow: inset 0 0 14px rgba(251,191,36,.35);\n}\n.carrom-base {\n  position: absolute; left: 16%; right: 16%; top: 84%; height: 3px; border-radius: 99px;\n  background: rgba(251,191,36,.7); box-shadow: 0 0 8px rgba(251,191,36,.6);\n}\n.carrom-coin {\n  position: absolute; width: 7.6%; aspect-ratio: 1; border-radius: 50%; z-index: 2;\n  transform: translate(-50%,-50%);\n  box-shadow: 0 3px 8px rgba(0,0,0,.65), inset -2px -3px 6px rgba(0,0,0,.35), inset 2px 3px 5px rgba(255,255,255,.55);\n}\n.carrom-coin.white { background: radial-gradient(circle at 35% 30%, #fffdf4, #f3e3bb 58%, #cbb27e); border: 1.5px solid #a98d55; }\n.carrom-coin.black { background: radial-gradient(circle at 35% 30%, #6b7280, #23263a 60%, #0b0d18); border: 1.5px solid #4b5169; }\n.carrom-coin.queen { background: radial-gradient(circle at 35% 30%, #fecdd3, #f43f5e 58%, #9f1239); border: 1.5px solid #fbbf24; }\n.carrom-striker {\n  position: absolute; width: 9.5%; aspect-ratio: 1; border-radius: 50%; z-index: 4;\n  transform: translate(-50%,-50%); cursor: grab;\n  background: radial-gradient(circle at 35% 30%, #ffffff, #fbbf24 52%, #b45309);\n  border: 2px solid #fde68a;\n  box-shadow: 0 5px 14px rgba(0,0,0,.7), inset -2px -4px 8px rgba(0,0,0,.3), inset 2px 3px 6px rgba(255,255,255,.7);\n}\n.carrom-aim {\n  position: absolute; height: 5px; border-radius: 99px; z-index: 3; display: none; pointer-events: none;\n  background: linear-gradient(90deg, rgba(251,191,36,.95), rgba(251,191,36,0));\n  transform-origin: left center; box-shadow: 0 0 10px rgba(251,191,36,.7);\n}\n.carrom-tip { text-align: center; color: var(--hint); font-size: 12.5px; font-weight: 700; margin-top: 2px; }\n\n/* ---------- Penalty Shootout ---------- */\n.penalty-area { position: relative; max-width: 380px; margin: 10px auto; }\n.penalty-goal {\n  position: relative; aspect-ratio: 16/10; border: 4px solid #e8ecf5; border-radius: 10px; overflow: hidden;\n  background:\n    repeating-linear-gradient(0deg, rgba(255,255,255,.09) 0 2px, transparent 2px 14px),\n    repeating-linear-gradient(90deg, rgba(255,255,255,.09) 0 2px, transparent 2px 14px),\n    linear-gradient(180deg, #177245, #052e16);\n  box-shadow: inset 0 0 34px rgba(0,0,0,.55), 0 12px 30px rgba(0,0,0,.45);\n}\n.pen-zones { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3,1fr); grid-template-rows: repeat(2,1fr); }\n.pen-zone { border: 1px dashed rgba(255,255,255,.22); }\n.pen-zone.aim { background: rgba(251,191,36,.32); box-shadow: inset 0 0 0 3px var(--gold); }\n.pen-zone.goal { background: rgba(34,197,94,.5); }\n.pen-zone.miss { background: rgba(244,63,94,.45); }\n.pen-keeper {\n  position: absolute; font-size: 42px; z-index: 3; pointer-events: none;\n  transform: translate(-50%,-50%); transition: left .35s ease, top .35s ease;\n  filter: drop-shadow(0 6px 10px rgba(0,0,0,.65));\n}\n.pen-ball {\n  position: absolute; font-size: 32px; z-index: 4; pointer-events: none;\n  transform: translate(-50%,-50%); transition: left .28s ease, top .28s ease;\n  filter: drop-shadow(0 4px 8px rgba(0,0,0,.55));\n}\n.pen-msg { text-align: center; font-weight: 800; font-size: 15px; min-height: 22px; margin-top: 8px; }\n\n/* ---------- Reduced motion ---------- */\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }\n}\n\n/* Target Rush (aim) game */\n.aim-hud { display: flex; justify-content: space-between; font-size: 15px; margin: 10px 2px; }\n.aim-bar-wrap { height: 8px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; margin-bottom: 10px; }\n.aim-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f43f5e, #f59e0b); transition: width .1s linear; }\n.aim-arena { position: relative; height: 320px; border-radius: 18px; background: radial-gradient(120% 120% at 50% 0%, #2b2140 0%, #171224 60%); border: 1px solid rgba(255,255,255,.12); overflow: hidden; touch-action: none; }\n.aim-target { position: absolute; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fb7185, #e11d48 60%, #9f1239); display: flex; align-items: center; justify-content: center; font-size: 24px; cursor: pointer; user-select: none; -webkit-user-select: none; animation: aimIn .18s ease-out; box-shadow: 0 6px 16px rgba(0,0,0,.4); }\n.aim-target.pop { transform: scale(1.5); opacity: 0; transition: .12s; }\n@keyframes aimIn { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }\n', "/js/app.js": `/* ============================================================
+    module2.exports = { "/": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div class="bg-orbs"><span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span></div>\n  <div id="loader" class="loader"><div class="loader-ico">\u{1F3AE}</div>Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand"><span class="brand-ico">\u{1F3AE}</span> Game <span class="brand-hub">Hub</span></div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">\u{1FA99} Tokens</span></div>\n      <div class="stat"><span class="stat-val weekly" id="weeklyTokens">0</span><span class="stat-lbl">\u{1F381} This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <div class="hero">\n        <div class="hero-trophy">\u{1F3C6}</div>\n        <div>\n          <div class="hero-title">Khelo \u2022 Jeeto \u2022 Badho</div>\n          <div class="hero-sub">Roz khelo, tokens kamao aur Top 10 me aake <b>\u20B9<span id="heroPrizeAmt">500</span> cash</b> jeeto!</div>\n        </div>\n      </div>\n\n      <div class="quick-row">\n        <button class="quick-tile" id="quickBonus"><span class="quick-ico">\u{1F381}</span><span class="quick-lbl">Daily Bonus</span></button>\n        <button class="quick-tile" id="quickAd" data-watch-ad><span class="quick-ico">\u{1F4FA}</span><span class="quick-lbl">Ad Task</span></button>\n        <button class="quick-tile" id="quickInvite"><span class="quick-ico">\u{1F465}</span><span class="quick-lbl">Invite</span></button>\n        <button class="quick-tile" id="quickBoard"><span class="quick-ico">\u{1F3C6}</span><span class="quick-lbl">Board</span></button>\n      </div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Daily Ad Task: aaj ke rewarded ads = bonus tokens (zyada ad views = zyada income) -->\n      <div id="adTaskCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Aaj Ka Ad Task</div>\n        <p class="ad-sub" id="adTaskText">Har 3 ads dekho = har baar bonus tokens pao! Sab players ke liye \u2014 Top 10 ho ya nahi!</p>\n        <div class="ad-task-bar"><div id="adTaskBarFill"></div></div>\n        <button class="btn" id="claimAdTaskBtn" data-claim-ad-task disabled>\u{1F381} Bonus Claim Karo</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="bannerGames" class="ad-slot hidden" data-placement="games_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play"><span class="nav-ico">\u{1F3AE}</span><span>Play</span></button>\n    <button class="nav-btn" data-screen="board"><span class="nav-ico">\u{1F3C6}</span><span>Board</span></button>\n    <button class="nav-btn" data-screen="profile"><span class="nav-ico">\u{1F464}</span><span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/index.html": '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />\n  <title>Game Hub</title>\n  <script src="https://telegram.org/js/telegram-web-app.js"></script>\n  <link rel="stylesheet" href="/css/styles.css" />\n</head>\n<body>\n  <div class="bg-orbs"><span class="orb orb1"></span><span class="orb orb2"></span><span class="orb orb3"></span></div>\n  <div id="loader" class="loader"><div class="loader-ico">\u{1F3AE}</div>Loading\u2026</div>\n\n  <header id="header" class="header hidden">\n    <div class="brand"><span class="brand-ico">\u{1F3AE}</span> Game <span class="brand-hub">Hub</span></div>\n    <div class="stats">\n      <div class="stat"><span class="stat-val" id="totalTokens">0</span><span class="stat-lbl">\u{1FA99} Tokens</span></div>\n      <div class="stat"><span class="stat-val weekly" id="weeklyTokens">0</span><span class="stat-lbl">\u{1F381} This week</span></div>\n    </div>\n  </header>\n\n  <main id="main" class="main hidden">\n    <!-- PLAY -->\n    <section id="screen-play" class="screen">\n      <div id="joinCard" class="card join hidden"></div>\n\n      <div class="hero">\n        <div class="hero-trophy">\u{1F3C6}</div>\n        <div>\n          <div class="hero-title">Khelo \u2022 Jeeto \u2022 Badho</div>\n          <div class="hero-sub">Roz khelo, tokens kamao aur Top 10 me aake <b>\u20B9<span id="heroPrizeAmt">500</span> cash</b> jeeto!</div>\n        </div>\n      </div>\n\n      <div class="quick-row">\n        <button class="quick-tile" id="quickBonus"><span class="quick-ico">\u{1F381}</span><span class="quick-lbl">Daily Bonus</span></button>\n        <button class="quick-tile" id="quickAd" data-watch-ad><span class="quick-ico">\u{1F4FA}</span><span class="quick-lbl">Ad Task</span></button>\n        <button class="quick-tile" id="quickInvite"><span class="quick-ico">\u{1F465}</span><span class="quick-lbl">Invite</span></button>\n        <button class="quick-tile" id="quickBoard"><span class="quick-ico">\u{1F3C6}</span><span class="quick-lbl">Board</span></button>\n      </div>\n\n      <!-- Rewarded ad: user watches a short ad, earns bonus tokens -->\n      <div id="rewardAdCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Free Bonus</div>\n        <p class="ad-sub">Chhota sa ad dekho aur <b id="rewardTokenAmt">5</b> bonus tokens pao.<br>\n        <small>(Bonus sirf total tokens me judta hai \u2014 weekly prize race me game tokens hi count hote hain.)</small></p>\n        <button class="btn" data-watch-ad>\u25B6\uFE0F Ad Dekho + Bonus Pao</button>\n      </div>\n\n      <!-- Daily Ad Task: aaj ke rewarded ads = bonus tokens (zyada ad views = zyada income) -->\n      <div id="adTaskCard" class="card ad-reward hidden">\n        <div class="ad-title">\u{1F4FA} Aaj Ka Ad Task</div>\n        <p class="ad-sub" id="adTaskText">Har 3 ads dekho = har baar bonus tokens pao! Sab players ke liye \u2014 Top 10 ho ya nahi!</p>\n        <div class="ad-task-bar"><div id="adTaskBarFill"></div></div>\n        <button class="btn" id="claimAdTaskBtn" data-claim-ad-task disabled>\u{1F381} Bonus Claim Karo</button>\n      </div>\n\n      <!-- Banner ad slot (network banner code admin panel se aata hai) -->\n      <div id="bannerHome" class="ad-slot hidden" data-placement="home_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n\n      <div id="gameList" class="grid"></div>\n      <div id="bannerGames" class="ad-slot hidden" data-placement="games_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n      <div id="gameArea"></div>\n    </section>\n\n    <!-- LEADERBOARD -->\n    <section id="screen-board" class="screen hidden">\n      <div class="tabs">\n        <button class="tab active" data-scope="weekly">Weekly</button>\n        <button class="tab" data-scope="alltime">All-time</button>\n      </div>\n      <div id="boardList" class="board"></div>\n      <div id="bannerBoard" class="ad-slot hidden" data-placement="board_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n\n    <!-- PROFILE -->\n    <section id="screen-profile" class="screen hidden">\n      <div class="card">\n        <h3>\u{1F464} Profile</h3>\n        <div id="profileBody"></div>\n      </div>\n      <div id="bannerProfile" class="ad-slot hidden" data-placement="profile_banner">\n        <div class="ad-label">Sponsored</div><div class="ad-content"></div>\n      </div>\n    </section>\n  </main>\n\n  <nav id="nav" class="nav hidden">\n    <button class="nav-btn active" data-screen="play"><span class="nav-ico">\u{1F3AE}</span><span>Play</span></button>\n    <button class="nav-btn" data-screen="board"><span class="nav-ico">\u{1F3C6}</span><span>Board</span></button>\n    <button class="nav-btn" data-screen="profile"><span class="nav-ico">\u{1F464}</span><span>Me</span></button>\n  </nav>\n\n  <div id="toast" class="toast hidden"></div>\n\n  <script src="/js/ads.js"></script>\n  <script src="/js/app.js"></script>\n</body>\n</html>\n', "/admin": `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Game Hub \u2014 Admin</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    :root { color-scheme: dark; }
+    * { -webkit-tap-highlight-color: transparent; }
+    html { scroll-behavior: smooth; }
+    body {
+      padding: 18px 16px 48px;
+      background:
+        radial-gradient(900px 520px at 82% -10%, rgba(255,190,90,.10), transparent 60%),
+        radial-gradient(700px 500px at 8% 12%, rgba(150,60,90,.16), transparent 60%),
+        linear-gradient(180deg, #1d0a12 0%, #0d0409 58%, #070207 100%);
+      background-attachment: fixed;
+      color: #f3e9dc;
+      font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    }
+    #app { max-width: 860px; margin: 0 auto; }
+    #app > h2 {
+      position: relative;
+      font-family: Georgia, 'Playfair Display', 'Times New Roman', serif;
+      font-size: 26px; font-weight: 700; letter-spacing: 7px; color: #eacd9c;
+      margin: 6px 2px 0; padding: 6px 2px 16px;
+      border-bottom: 1px solid rgba(232,197,145,.35);
+      text-shadow: 0 2px 18px rgba(255,190,90,.25);
+      animation: fadeUp .7s ease both;
+    }
+    #app > h2 span {
+      float: right; font-size: 13px; letter-spacing: 3px; color: #eacd9c;
+      border-bottom: 1px solid #eacd9c; padding-bottom: 3px; margin-top: 12px;
+      font-family: 'Segoe UI', system-ui, sans-serif; font-weight: 600;
+    }
+    .side {
+      display: flex; gap: 26px; overflow-x: auto; padding: 16px 2px 14px;
+      scrollbar-width: none; animation: fadeUp .7s .08s ease both;
+    }
+    .side::-webkit-scrollbar { display: none; }
+    .side a {
+      color: #c9b096; text-decoration: none; white-space: nowrap;
+      font-size: 12px; font-weight: 700; letter-spacing: 2.6px; text-transform: uppercase;
+      padding: 4px 2px; border-left: 2px solid transparent;
+    }
+    .side a.on { color: #f0d9b5; border-left-color: #eacd9c; padding-left: 10px; }
+    .goldline { height: 46px; margin: 2px 0 10px; animation: fadeUp .8s .14s ease both; }
+    .goldline svg { width: 100%; height: 100%; overflow: visible; }
+    .goldline path {
+      fill: none; stroke: #e8c591; stroke-width: 2; stroke-linecap: round;
+      filter: drop-shadow(0 0 6px rgba(255,190,90,.65));
+      stroke-dasharray: 900; stroke-dashoffset: 900;
+      animation: drawLine 2.2s .3s ease forwards;
+    }
+    body .panel {
+      background: linear-gradient(180deg, rgba(52,22,36,.62), rgba(16,6,12,.92));
+      border: 1px solid rgba(232,197,145,.30);
+      border-radius: 10px; padding: 24px 20px; margin-bottom: 18px;
+      box-shadow: 0 24px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05);
+      animation: fadeUp .8s ease both;
+    }
+    #app .panel:nth-of-type(1) { animation-delay: .12s; }
+    #app .panel:nth-of-type(2) { animation-delay: .20s; }
+    #app .panel:nth-of-type(3) { animation-delay: .28s; }
+    #app .panel:nth-of-type(4) { animation-delay: .36s; }
+    #app .panel:nth-of-type(5) { animation-delay: .44s; }
+    #app .panel:nth-of-type(6) { animation-delay: .52s; }
+    body .panel h2 {
+      font-family: Georgia, 'Playfair Display', 'Times New Roman', serif;
+      margin: 0 0 14px; font-size: 23px; font-weight: 700; color: #f0d9b5;
+      border-left: 3px solid #eacd9c; padding-left: 12px; line-height: 1.3; letter-spacing: .4px;
+    }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .stat-box {
+      background: rgba(0,0,0,.28); border: 1px solid rgba(232,197,145,.22);
+      border-top: 1px solid rgba(232,197,145,.45); border-radius: 8px;
+      padding: 18px 12px 14px; text-align: center;
+    }
+    .stat-box b {
+      font-family: Georgia, 'Playfair Display', 'Times New Roman', serif;
+      font-size: 38px; font-weight: 700; color: #f5e7c8; display: block; margin-bottom: 4px;
+      text-shadow: 0 2px 16px rgba(255,190,90,.25);
+    }
+    .payout { border-bottom: 1px solid rgba(232,197,145,.18); padding: 12px 2px; font-size: 14px; color: #e8dcc8; }
+    .row2 { display: flex; gap: 12px; }
+    .row2 .btn { margin-top: 0; }
+    .muted { color: #a68f7d; font-size: 13px; line-height: 1.55; }
+    .login { max-width: 400px; margin: 64px auto; text-align: center; }
+    body .login h2 { border-left: none; padding-left: 0; text-align: center; font-size: 26px; }
+    label.f {
+      display: block; font-size: 11px; font-weight: 700; color: #bfae9d;
+      letter-spacing: 2.2px; text-transform: uppercase; margin-top: 20px; margin-bottom: 8px;
+    }
+    body .txt {
+      width: 100%; box-sizing: border-box;
+      background: rgba(0,0,0,.48); color: #fff;
+      border: 1px solid rgba(240,217,181,.32); border-radius: 5px;
+      padding: 14px 15px; font-size: 15px; min-height: 50px;
+      box-shadow: inset 0 2px 8px rgba(0,0,0,.55);
+      font-family: inherit;
+    }
+    body .txt::placeholder { color: #776452; }
+    body .txt:focus { outline: none; border-color: #eacd9c; box-shadow: 0 0 0 3px rgba(232,197,145,.18), inset 0 2px 8px rgba(0,0,0,.55); }
+    select.txt {
+      appearance: none; -webkit-appearance: none; padding-right: 44px; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' stroke='%23eacd9c' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 15px center;
+    }
+    select.txt option { background: #1d0a12; color: #f3e9dc; }
+    textarea.txt { resize: vertical; line-height: 1.5; }
+    body .btn {
+      position: relative; overflow: hidden;
+      width: 100%; margin-top: 18px; padding: 16px; border: 1px solid rgba(255,231,190,.7); cursor: pointer;
+      border-radius: 5px; font-size: 14px; font-weight: 800; letter-spacing: 2.6px; text-transform: uppercase;
+      color: #2a1802; background: linear-gradient(135deg, #f4ddae, #d9a860 55%, #b98a4a);
+      box-shadow: 0 12px 28px rgba(200,150,70,.28), inset 0 1px 0 rgba(255,255,255,.6);
+      font-family: inherit;
+    }
+    body .btn::after {
+      content: ''; position: absolute; top: 0; bottom: 0; width: 34%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+      animation: shimmer 3.4s ease-in-out infinite;
+    }
+    body .btn:active { transform: scale(.985); }
+    body .btn.ghost {
+      background: transparent; color: #eacd9c; border: 1px solid rgba(232,197,145,.55);
+      box-shadow: none; width: auto;
+    }
+    body .btn.ghost::after { display: none; }
+    #saveAdsBtn { font-size: 15px; padding: 18px 16px; }
+    .check { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 16px; font-weight: 700; color: #f3e9dc; letter-spacing: .4px; }
+    .check input[type="checkbox"] { width: 22px; height: 22px; accent-color: #d9a860; }
+    pre.hint {
+      background: rgba(0,0,0,.55); border: 1px solid rgba(232,197,145,.25); border-radius: 6px; padding: 12px;
+      font-size: 11.5px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; color: #cbb493;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: none; }
+    }
+    @keyframes drawLine { to { stroke-dashoffset: 0; } }
+    @keyframes shimmer {
+      0% { transform: translateX(-140%) skewX(-18deg); }
+      55%, 100% { transform: translateX(360%) skewX(-18deg); }
+    }
+    .partners { border-top: 1px solid rgba(232,197,145,.25); margin: 8px 0 14px; }
+    .prow {
+      display: flex; align-items: center; gap: 12px; padding: 14px 2px;
+      border-bottom: 1px solid rgba(232,197,145,.25);
+      font-size: 13px; font-weight: 700; letter-spacing: 2.4px; text-transform: uppercase; color: #e8dcc8;
+    }
+    .prow:nth-child(2) { background: rgba(232,197,145,.07); }
+    .pdot { width: 7px; height: 7px; border-radius: 50%; background: #eacd9c; box-shadow: 0 0 9px rgba(255,205,120,.85); flex: none; }
+    .pstat { margin-left: auto; font-family: Georgia, 'Playfair Display', 'Times New Roman', serif; font-size: 18px; letter-spacing: 2px; color: #f0d9b5; }
+    .pstat.off { color: #8a7466; }
+    .goldline.small { height: 36px; margin: 16px 0 2px; }
+    .stat-box b { font-size: 44px; }
+    @media (min-width: 900px) {
+      #app { display: grid; grid-template-columns: 215px 1fr; column-gap: 32px; max-width: 1120px; }
+      #app > h2 { grid-column: 1 / -1; }
+      .side { grid-column: 1; grid-row: 2 / 99; flex-direction: column; overflow: visible; position: sticky; top: 18px; align-self: start; gap: 6px; padding-top: 24px; }
+      .side a { font-size: 13px; padding: 11px 2px 11px 14px; border-left: 2px solid transparent; }
+      .side a.on { border-left: 3px solid #eacd9c; padding-left: 16px; }
+      .goldline { grid-column: 2; }
+      #app .panel { grid-column: 2; }
+    }
+    .hero-panel { text-align: left; }
+    .hero-label { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; color: #cbb694; }
+    .hero-num { font-family: Georgia, 'Playfair Display', 'Times New Roman', serif; font-size: 96px; line-height: 1.05; font-weight: 700; color: #f5e7c8; text-shadow: 0 4px 30px rgba(255,190,90,.28); margin: 8px 0 2px; }
+    .hero-sub { font-family: Georgia, serif; font-style: italic; color: #a68f7d; margin: 0 0 6px; font-size: 17px; }
+    .curve-wrap { height: 92px; margin: 6px 0 2px; }
+    .curve-wrap svg { width: 100%; height: 100%; overflow: visible; display: block; }
+    .curve-wrap path { fill: none; stroke: #e8c591; stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(255,190,90,.55)); stroke-dasharray: 900; stroke-dashoffset: 900; animation: drawLine 2.2s .3s ease forwards; }
+    .curve-dot { fill: #ffe9bb; filter: drop-shadow(0 0 7px rgba(255,210,130,.95)); }
+    .curve-glow { fill: rgba(255,205,120,.30); }
+    .quicklinks { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .quicklinks a { color: #eacd9c; text-decoration: none; font-size: 11px; font-weight: 800; letter-spacing: 2.2px; text-transform: uppercase; border: 1px solid rgba(232,197,145,.5); border-radius: 999px; padding: 10px 16px; background: rgba(0,0,0,.30); }
+    .quicklinks a:active { transform: scale(.97); }
+    .copy-btn { margin-top: 10px; }
+    input[type="range"].slider { -webkit-appearance: none; appearance: none; width: 100%; height: 2px; margin-top: 18px; border-radius: 2px; background: linear-gradient(90deg,#8a6535,#e8c591); outline: none; cursor: pointer; }
+    input[type="range"].slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #17100a; border: 2px solid #eacd9c; box-shadow: 0 0 12px rgba(255,205,120,.75); }
+    input[type="range"].slider::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #17100a; border: 2px solid #eacd9c; box-shadow: 0 0 12px rgba(255,205,120,.75); }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+      .goldline path { stroke-dashoffset: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="login" class="login panel">
+    <h2>\u{1F510} Admin Login</h2>
+    <input class="txt" id="secret" type="password" placeholder="Admin password" />
+    <button class="btn" id="loginBtn">Login</button>
+    <p class="muted" id="loginErr"></p>
+  </div>
+
+  <div id="app" class="hidden">
+    <h2>GAMEHUB <span>Admin</span></h2>
+    <nav class="side">
+      <a href="#sec-overview" class="on">Overview</a>
+      <a href="#sec-prize">Prize</a>
+      <a href="#sec-ads">Networks</a>
+      <a href="#sec-payouts">Payouts</a>
+      <a href="#sec-broadcast">Broadcast</a>
+    </nav>
+    <div class="goldline" aria-hidden="true">
+      <svg viewBox="0 0 720 60" preserveAspectRatio="none"><path d="M0 52 C 220 52, 430 16, 698 10"/></svg>
+    </div>
+
+    <div class="panel hero-panel" id="sec-overview">
+      <p class="hero-label">Today's Rewarded Ads</p>
+      <div class="hero-num" id="heroRewarded">0</div>
+      <p class="hero-sub" id="heroSub">Live &bull; Monetag + Adsgram</p>
+      <div class="curve-wrap" aria-hidden="true">
+        <svg viewBox="0 0 720 90" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <path id="curvePath" d="M0 74 C 220 74, 430 22, 700 12"/>
+          <circle class="curve-glow" r="12"><animateMotion dur="5.5s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+          <circle class="curve-trail2" r="2"><animateMotion dur="5.5s" begin="-0.36s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+          <circle class="curve-trail1" r="3"><animateMotion dur="5.5s" begin="-0.18s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+          <circle class="curve-dot" r="4.5"><animateMotion dur="5.5s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+        </svg>
+      </div>
+      <div class="quicklinks">
+        <a href="/" target="_blank" rel="noopener">Open Game</a>
+        <a href="https://t.me/FreeGameHubbot" target="_blank" rel="noopener">Bot</a>
+        <a href="https://t.me/FreeEarningGamesIndia" target="_blank" rel="noopener">Channel</a>
+      </div>
+    </div>
+    <div class="panel" id="sec-dashboard">
+      <h2>Dashboard</h2>
+      <div class="stat-grid" id="stats"></div>
+      <div class="goldline small" aria-hidden="true"><svg viewBox="0 0 720 60" preserveAspectRatio="none"><path d="M0 52 C 220 52, 430 16, 698 10"/></svg></div>
+      <button class="btn ghost" id="refresh">Refresh</button>
+    </div>
+
+    <div class="panel" id="sec-prize">
+      <h2>Weekly Prize Pool (Top 10)</h2>
+      <p class="muted" id="prizeSplitInfo">Pool auto Top 10 me split hota hai \u2014 #1 ko sabse zyada, #10 ko sabse kam. Jaise \u20B9500 pool = #1 \u20B9150, #2 \u20B9100, #3 \u20B965, #4 \u20B950, #5 \u20B935, #6 \u20B930, #7 \u20B925, #8 \u20B920, #9 \u20B915, #10 \u20B910.</p>
+      <div class="row2">
+        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />
+        <button class="btn" id="setPrize" style="width:auto">Set</button>
+      </div>
+      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>
+    </div>
+
+    <div class="panel" id="sec-ads">
+      <h2>\u{1F4B0} Ads Settings (Income)</h2>
+      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao
+      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>
+
+      <div class="partners">
+        <div class="prow"><span class="pdot"></span>Monetag<span class="pstat" id="stMonetag">\u2014</span></div>
+        <div class="prow"><span class="pdot"></span>Adsgram<span class="pstat" id="stAdsgram">\u2014</span></div>
+        <div class="prow"><span class="pdot"></span>Rewarded Popup<span class="pstat" id="stPopup">\u2014</span></div>
+      </div>
+      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>
+
+      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>
+      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">
+      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).
+      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>
+
+      <label class="f">Monetag Zone ID (main zone, digits)</label>
+      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">
+      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>
+      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">
+      <label class="f">Rewarded Format \u2014 pehle kya dikhega</label>
+      <select class="txt" id="monetagFormat">
+        <option value="end">Video Ad (safe \u2014 user app me hi rehta hai)</option>
+        <option value="pop">Rewarded Popup pehle (zyada CPM \u2014 user advertiser site par jata hai)</option>
+      </select>
+      <p class="muted">Popup ON karne se pehle Monetag dashboard me apne zone par Rewarded Popup format enable karo. Popup fail ho to video ad chalega. Beech wale ads (interstitial) hamesha video hi rahenge.</p>
+      <label class="f">Monetag Popup Zone ID (sirf agar popup ka alag zone bana ho)</label>
+      <input class="txt" id="monetagPopupZoneId" placeholder="khali = upar wala main zone hi use hoga">
+      <label class="f">GigaPub Project ID</label>
+      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">
+      <label class="f">Adsgram Block ID (Reward block)</label>
+      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">
+
+      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>
+      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>
+
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Ad dekhne par bonus tokens</label>
+          <input class="txt" id="adRewardTokens" type="number" min="0">
+        </div>
+        <div style="flex:1">
+          <label class="f">Roz max ads per user</label>
+          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Game result par "Double tokens" ad \u2014 max extra tokens</label>
+          <input class="txt" id="adDoubleMaxTokens" type="number" min="0">
+        </div>
+        <div style="flex:1">
+          <label class="f">Daily Ad Task \u2014 har kitne ads par bonus (sab players ke liye)</label>
+          <input class="txt" id="adTaskGoal" type="number" min="0">
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Daily Ad Task bonus tokens (har milestone par)</label>
+          <input class="txt" id="adTaskBonusTokens" type="number" min="0">
+        </div>
+        <div style="flex:1">
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Do ads ke beech wait (seconds)</label>
+          <input class="txt" id="adRewardCooldownSec" type="number" min="0">
+          <input type="range" class="slider" id="coolRange" min="0" max="120" step="5" value="30" aria-label="Cooldown slider">
+        </div>
+        <div style="flex:1">
+          <label class="f">Har kitne games ke baad beech wala ad</label>
+          <input class="txt" id="adInterstitialEvery" type="number" min="0">
+          <input type="range" class="slider" id="interRange" min="0" max="10" step="1" value="2" aria-label="Interstitial every games slider">
+        </div>
+      </div>
+
+      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>
+      <p class="muted" id="adsMsg"></p>
+
+      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>
+      <pre class="hint" id="postbackUrl">\u2026</pre>
+      <button class="btn ghost copy-btn" id="copyPostback" type="button">Copy Postback URL</button>
+      <p class="muted" id="postbackState"></p>
+
+      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>
+      <div class="stat-grid" id="adStats"></div>
+    </div>
+
+    <div class="panel" id="sec-payouts">
+      <h2>Pending Payouts</h2>
+      <div id="payouts"></div>
+    </div>
+
+    <div class="panel" id="sec-ban">
+      <h2>Ban / Unban user</h2>
+      <div class="row2">
+        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />
+        <button class="btn" id="banBtn" style="width:auto">Ban</button>
+        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>
+      </div>
+    </div>
+
+    <div class="panel" id="sec-broadcast">
+      <h2>Broadcast</h2>
+      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>
+      <button class="btn" id="sendBroadcast">Send to all</button>
+      <p class="muted" id="broadcastRes"></p>
+    </div>
+  </div>
+
+  <script src="/js/admin.js"></script>
+</body>
+</html>
+`, "/admin.html": `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Game Hub \u2014 Admin</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+  <style>
+    :root { color-scheme: dark; }
+    * { -webkit-tap-highlight-color: transparent; }
+    html { scroll-behavior: smooth; }
+    body {
+      padding: 18px 16px 48px;
+      background:
+        radial-gradient(900px 520px at 82% -10%, rgba(255,190,90,.10), transparent 60%),
+        radial-gradient(700px 500px at 8% 12%, rgba(150,60,90,.16), transparent 60%),
+        linear-gradient(180deg, #1d0a12 0%, #0d0409 58%, #070207 100%);
+      background-attachment: fixed;
+      color: #f3e9dc;
+      font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    }
+    #app { max-width: 860px; margin: 0 auto; }
+    #app > h2 {
+      position: relative;
+      font-family: Georgia, 'Playfair Display', 'Times New Roman', serif;
+      font-size: 26px; font-weight: 700; letter-spacing: 7px; color: #eacd9c;
+      margin: 6px 2px 0; padding: 6px 2px 16px;
+      border-bottom: 1px solid rgba(232,197,145,.35);
+      text-shadow: 0 2px 18px rgba(255,190,90,.25);
+      animation: fadeUp .7s ease both;
+    }
+    #app > h2 span {
+      float: right; font-size: 13px; letter-spacing: 3px; color: #eacd9c;
+      border-bottom: 1px solid #eacd9c; padding-bottom: 3px; margin-top: 12px;
+      font-family: 'Segoe UI', system-ui, sans-serif; font-weight: 600;
+    }
+    .side {
+      display: flex; gap: 26px; overflow-x: auto; padding: 16px 2px 14px;
+      scrollbar-width: none; animation: fadeUp .7s .08s ease both;
+    }
+    .side::-webkit-scrollbar { display: none; }
+    .side a {
+      color: #c9b096; text-decoration: none; white-space: nowrap;
+      font-size: 12px; font-weight: 700; letter-spacing: 2.6px; text-transform: uppercase;
+      padding: 4px 2px; border-left: 2px solid transparent;
+    }
+    .side a.on { color: #f0d9b5; border-left-color: #eacd9c; padding-left: 10px; }
+    .goldline { height: 46px; margin: 2px 0 10px; animation: fadeUp .8s .14s ease both; }
+    .goldline svg { width: 100%; height: 100%; overflow: visible; }
+    .goldline path {
+      fill: none; stroke: #e8c591; stroke-width: 2; stroke-linecap: round;
+      filter: drop-shadow(0 0 6px rgba(255,190,90,.65));
+      stroke-dasharray: 900; stroke-dashoffset: 900;
+      animation: drawLine 2.2s .3s ease forwards;
+    }
+    body .panel {
+      background: linear-gradient(180deg, rgba(52,22,36,.62), rgba(16,6,12,.92));
+      border: 1px solid rgba(232,197,145,.30);
+      border-radius: 10px; padding: 24px 20px; margin-bottom: 18px;
+      box-shadow: 0 24px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05);
+      animation: fadeUp .8s ease both;
+    }
+    #app .panel:nth-of-type(1) { animation-delay: .12s; }
+    #app .panel:nth-of-type(2) { animation-delay: .20s; }
+    #app .panel:nth-of-type(3) { animation-delay: .28s; }
+    #app .panel:nth-of-type(4) { animation-delay: .36s; }
+    #app .panel:nth-of-type(5) { animation-delay: .44s; }
+    #app .panel:nth-of-type(6) { animation-delay: .52s; }
+    body .panel h2 {
+      font-family: Georgia, 'Playfair Display', 'Times New Roman', serif;
+      margin: 0 0 14px; font-size: 23px; font-weight: 700; color: #f0d9b5;
+      border-left: 3px solid #eacd9c; padding-left: 12px; line-height: 1.3; letter-spacing: .4px;
+    }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .stat-box {
+      background: rgba(0,0,0,.28); border: 1px solid rgba(232,197,145,.22);
+      border-top: 1px solid rgba(232,197,145,.45); border-radius: 8px;
+      padding: 18px 12px 14px; text-align: center;
+    }
+    .stat-box b {
+      font-family: Georgia, 'Playfair Display', 'Times New Roman', serif;
+      font-size: 38px; font-weight: 700; color: #f5e7c8; display: block; margin-bottom: 4px;
+      text-shadow: 0 2px 16px rgba(255,190,90,.25);
+    }
+    .payout { border-bottom: 1px solid rgba(232,197,145,.18); padding: 12px 2px; font-size: 14px; color: #e8dcc8; }
+    .row2 { display: flex; gap: 12px; }
+    .row2 .btn { margin-top: 0; }
+    .muted { color: #a68f7d; font-size: 13px; line-height: 1.55; }
+    .login { max-width: 400px; margin: 64px auto; text-align: center; }
+    body .login h2 { border-left: none; padding-left: 0; text-align: center; font-size: 26px; }
+    label.f {
+      display: block; font-size: 11px; font-weight: 700; color: #bfae9d;
+      letter-spacing: 2.2px; text-transform: uppercase; margin-top: 20px; margin-bottom: 8px;
+    }
+    body .txt {
+      width: 100%; box-sizing: border-box;
+      background: rgba(0,0,0,.48); color: #fff;
+      border: 1px solid rgba(240,217,181,.32); border-radius: 5px;
+      padding: 14px 15px; font-size: 15px; min-height: 50px;
+      box-shadow: inset 0 2px 8px rgba(0,0,0,.55);
+      font-family: inherit;
+    }
+    body .txt::placeholder { color: #776452; }
+    body .txt:focus { outline: none; border-color: #eacd9c; box-shadow: 0 0 0 3px rgba(232,197,145,.18), inset 0 2px 8px rgba(0,0,0,.55); }
+    select.txt {
+      appearance: none; -webkit-appearance: none; padding-right: 44px; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' stroke='%23eacd9c' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 15px center;
+    }
+    select.txt option { background: #1d0a12; color: #f3e9dc; }
+    textarea.txt { resize: vertical; line-height: 1.5; }
+    body .btn {
+      position: relative; overflow: hidden;
+      width: 100%; margin-top: 18px; padding: 16px; border: 1px solid rgba(255,231,190,.7); cursor: pointer;
+      border-radius: 5px; font-size: 14px; font-weight: 800; letter-spacing: 2.6px; text-transform: uppercase;
+      color: #2a1802; background: linear-gradient(135deg, #f4ddae, #d9a860 55%, #b98a4a);
+      box-shadow: 0 12px 28px rgba(200,150,70,.28), inset 0 1px 0 rgba(255,255,255,.6);
+      font-family: inherit;
+    }
+    body .btn::after {
+      content: ''; position: absolute; top: 0; bottom: 0; width: 34%;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+      animation: shimmer 3.4s ease-in-out infinite;
+    }
+    body .btn:active { transform: scale(.985); }
+    body .btn.ghost {
+      background: transparent; color: #eacd9c; border: 1px solid rgba(232,197,145,.55);
+      box-shadow: none; width: auto;
+    }
+    body .btn.ghost::after { display: none; }
+    #saveAdsBtn { font-size: 15px; padding: 18px 16px; }
+    .check { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 16px; font-weight: 700; color: #f3e9dc; letter-spacing: .4px; }
+    .check input[type="checkbox"] { width: 22px; height: 22px; accent-color: #d9a860; }
+    pre.hint {
+      background: rgba(0,0,0,.55); border: 1px solid rgba(232,197,145,.25); border-radius: 6px; padding: 12px;
+      font-size: 11.5px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; color: #cbb493;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: none; }
+    }
+    @keyframes drawLine { to { stroke-dashoffset: 0; } }
+    @keyframes shimmer {
+      0% { transform: translateX(-140%) skewX(-18deg); }
+      55%, 100% { transform: translateX(360%) skewX(-18deg); }
+    }
+    .partners { border-top: 1px solid rgba(232,197,145,.25); margin: 8px 0 14px; }
+    .prow {
+      display: flex; align-items: center; gap: 12px; padding: 14px 2px;
+      border-bottom: 1px solid rgba(232,197,145,.25);
+      font-size: 13px; font-weight: 700; letter-spacing: 2.4px; text-transform: uppercase; color: #e8dcc8;
+    }
+    .prow:nth-child(2) { background: rgba(232,197,145,.07); }
+    .pdot { width: 7px; height: 7px; border-radius: 50%; background: #eacd9c; box-shadow: 0 0 9px rgba(255,205,120,.85); flex: none; }
+    .pstat { margin-left: auto; font-family: Georgia, 'Playfair Display', 'Times New Roman', serif; font-size: 18px; letter-spacing: 2px; color: #f0d9b5; }
+    .pstat.off { color: #8a7466; }
+    .goldline.small { height: 36px; margin: 16px 0 2px; }
+    .stat-box b { font-size: 44px; }
+    @media (min-width: 900px) {
+      #app { display: grid; grid-template-columns: 215px 1fr; column-gap: 32px; max-width: 1120px; }
+      #app > h2 { grid-column: 1 / -1; }
+      .side { grid-column: 1; grid-row: 2 / 99; flex-direction: column; overflow: visible; position: sticky; top: 18px; align-self: start; gap: 6px; padding-top: 24px; }
+      .side a { font-size: 13px; padding: 11px 2px 11px 14px; border-left: 2px solid transparent; }
+      .side a.on { border-left: 3px solid #eacd9c; padding-left: 16px; }
+      .goldline { grid-column: 2; }
+      #app .panel { grid-column: 2; }
+    }
+    .hero-panel { text-align: left; }
+    .hero-label { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; color: #cbb694; }
+    .hero-num { font-family: Georgia, 'Playfair Display', 'Times New Roman', serif; font-size: 96px; line-height: 1.05; font-weight: 700; color: #f5e7c8; text-shadow: 0 4px 30px rgba(255,190,90,.28); margin: 8px 0 2px; }
+    .hero-sub { font-family: Georgia, serif; font-style: italic; color: #a68f7d; margin: 0 0 6px; font-size: 17px; }
+    .curve-wrap { height: 92px; margin: 6px 0 2px; }
+    .curve-wrap svg { width: 100%; height: 100%; overflow: visible; display: block; }
+    .curve-wrap path { fill: none; stroke: #e8c591; stroke-width: 2.5; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(255,190,90,.55)); stroke-dasharray: 900; stroke-dashoffset: 900; animation: drawLine 2.2s .3s ease forwards; }
+    .curve-dot { fill: #ffe9bb; filter: drop-shadow(0 0 7px rgba(255,210,130,.95)); }
+    .curve-glow { fill: rgba(255,205,120,.30); }
+    .quicklinks { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+    .quicklinks a { color: #eacd9c; text-decoration: none; font-size: 11px; font-weight: 800; letter-spacing: 2.2px; text-transform: uppercase; border: 1px solid rgba(232,197,145,.5); border-radius: 999px; padding: 10px 16px; background: rgba(0,0,0,.30); }
+    .quicklinks a:active { transform: scale(.97); }
+    .copy-btn { margin-top: 10px; }
+    input[type="range"].slider { -webkit-appearance: none; appearance: none; width: 100%; height: 2px; margin-top: 18px; border-radius: 2px; background: linear-gradient(90deg,#8a6535,#e8c591); outline: none; cursor: pointer; }
+    input[type="range"].slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #17100a; border: 2px solid #eacd9c; box-shadow: 0 0 12px rgba(255,205,120,.75); }
+    input[type="range"].slider::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #17100a; border: 2px solid #eacd9c; box-shadow: 0 0 12px rgba(255,205,120,.75); }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+      .goldline path { stroke-dashoffset: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="login" class="login panel">
+    <h2>\u{1F510} Admin Login</h2>
+    <input class="txt" id="secret" type="password" placeholder="Admin password" />
+    <button class="btn" id="loginBtn">Login</button>
+    <p class="muted" id="loginErr"></p>
+  </div>
+
+  <div id="app" class="hidden">
+    <h2>GAMEHUB <span>Admin</span></h2>
+    <nav class="side">
+      <a href="#sec-overview" class="on">Overview</a>
+      <a href="#sec-prize">Prize</a>
+      <a href="#sec-ads">Networks</a>
+      <a href="#sec-payouts">Payouts</a>
+      <a href="#sec-broadcast">Broadcast</a>
+    </nav>
+    <div class="goldline" aria-hidden="true">
+      <svg viewBox="0 0 720 60" preserveAspectRatio="none"><path d="M0 52 C 220 52, 430 16, 698 10"/></svg>
+    </div>
+
+    <div class="panel hero-panel" id="sec-overview">
+      <p class="hero-label">Today's Rewarded Ads</p>
+      <div class="hero-num" id="heroRewarded">0</div>
+      <p class="hero-sub" id="heroSub">Live &bull; Monetag + Adsgram</p>
+      <div class="curve-wrap" aria-hidden="true">
+        <svg viewBox="0 0 720 90" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <path id="curvePath" d="M0 74 C 220 74, 430 22, 700 12"/>
+          <circle class="curve-glow" r="12"><animateMotion dur="5.5s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+          <circle class="curve-trail2" r="2"><animateMotion dur="5.5s" begin="-0.36s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+          <circle class="curve-trail1" r="3"><animateMotion dur="5.5s" begin="-0.18s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+          <circle class="curve-dot" r="4.5"><animateMotion dur="5.5s" repeatCount="indefinite"><mpath href="#curvePath" xlink:href="#curvePath"/></animateMotion></circle>
+        </svg>
+      </div>
+      <div class="quicklinks">
+        <a href="/" target="_blank" rel="noopener">Open Game</a>
+        <a href="https://t.me/FreeGameHubbot" target="_blank" rel="noopener">Bot</a>
+        <a href="https://t.me/FreeEarningGamesIndia" target="_blank" rel="noopener">Channel</a>
+      </div>
+    </div>
+    <div class="panel" id="sec-dashboard">
+      <h2>Dashboard</h2>
+      <div class="stat-grid" id="stats"></div>
+      <div class="goldline small" aria-hidden="true"><svg viewBox="0 0 720 60" preserveAspectRatio="none"><path d="M0 52 C 220 52, 430 16, 698 10"/></svg></div>
+      <button class="btn ghost" id="refresh">Refresh</button>
+    </div>
+
+    <div class="panel" id="sec-prize">
+      <h2>Weekly Prize Pool (Top 10)</h2>
+      <p class="muted" id="prizeSplitInfo">Pool auto Top 10 me split hota hai \u2014 #1 ko sabse zyada, #10 ko sabse kam. Jaise \u20B9500 pool = #1 \u20B9150, #2 \u20B9100, #3 \u20B965, #4 \u20B950, #5 \u20B935, #6 \u20B930, #7 \u20B925, #8 \u20B920, #9 \u20B915, #10 \u20B910.</p>
+      <div class="row2">
+        <input class="txt" id="prize" type="number" placeholder="Amount \u20B9" />
+        <button class="btn" id="setPrize" style="width:auto">Set</button>
+      </div>
+      <button class="btn ghost" id="settle" style="margin-top:8px">Run weekly settlement now</button>
+    </div>
+
+    <div class="panel" id="sec-ads">
+      <h2>\u{1F4B0} Ads Settings (Income)</h2>
+      <p class="muted">Ads se income ayegi, usi se weekly prize fund hoga. Apna ad network account banao
+      (Monetag ya GigaPub recommended hai Telegram Mini Apps ke liye), phir Zone ID / Project ID yahan paste karo.</p>
+
+      <div class="partners">
+        <div class="prow"><span class="pdot"></span>Monetag<span class="pstat" id="stMonetag">\u2014</span></div>
+        <div class="prow"><span class="pdot"></span>Adsgram<span class="pstat" id="stAdsgram">\u2014</span></div>
+        <div class="prow"><span class="pdot"></span>Rewarded Popup<span class="pstat" id="stPopup">\u2014</span></div>
+      </div>
+      <label class="check"><input type="checkbox" id="adsEnabled"> Ads ON karo</label>
+
+      <label class="f">Ad Networks \u2014 priority order (comma se alag likho)</label>
+      <input class="txt" id="adProviders" placeholder="monetag,adsgram,gigapub">
+      <p class="muted">Pehla network try hoga; ad na mile to agla turant try karega (zyada fill = zyada income).
+      Abhi launch ke liye <b>monetag</b> pehle rakho (sabse zyada fill, $5 payout). Jab roz 5,000+ players ho jayein, GigaPub ko pehle rakh kar dekho \u2014 uska auction sabse zyada CPM de sakta hai.</p>
+
+      <label class="f">Monetag Zone ID (main zone, digits)</label>
+      <input class="txt" id="monetagZoneId" placeholder="e.g. 1234567">
+      <label class="f">Monetag SDK Script URL (dashboard se exact URL)</label>
+      <input class="txt" id="monetagSdkUrl" placeholder="https://.../sdk.js">
+      <label class="f">Rewarded Format \u2014 pehle kya dikhega</label>
+      <select class="txt" id="monetagFormat">
+        <option value="end">Video Ad (safe \u2014 user app me hi rehta hai)</option>
+        <option value="pop">Rewarded Popup pehle (zyada CPM \u2014 user advertiser site par jata hai)</option>
+      </select>
+      <p class="muted">Popup ON karne se pehle Monetag dashboard me apne zone par Rewarded Popup format enable karo. Popup fail ho to video ad chalega. Beech wale ads (interstitial) hamesha video hi rahenge.</p>
+      <label class="f">Monetag Popup Zone ID (sirf agar popup ka alag zone bana ho)</label>
+      <input class="txt" id="monetagPopupZoneId" placeholder="khali = upar wala main zone hi use hoga">
+      <label class="f">GigaPub Project ID</label>
+      <input class="txt" id="gigapubProjectId" placeholder="e.g. 12345">
+      <label class="f">Adsgram Block ID (Reward block)</label>
+      <input class="txt" id="adsgramBlockId" placeholder="e.g. 12345">
+
+      <label class="f">Banner Ad Code (koi bhi network ka banner snippet \u2014 optional)</label>
+      <textarea class="txt" id="adBannerHtml" rows="3" placeholder="Banner network ka code yahan paste karo"></textarea>
+
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Ad dekhne par bonus tokens</label>
+          <input class="txt" id="adRewardTokens" type="number" min="0">
+        </div>
+        <div style="flex:1">
+          <label class="f">Roz max ads per user</label>
+          <input class="txt" id="adRewardMaxPerDay" type="number" min="0">
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Game result par "Double tokens" ad \u2014 max extra tokens</label>
+          <input class="txt" id="adDoubleMaxTokens" type="number" min="0">
+        </div>
+        <div style="flex:1">
+          <label class="f">Daily Ad Task \u2014 har kitne ads par bonus (sab players ke liye)</label>
+          <input class="txt" id="adTaskGoal" type="number" min="0">
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Daily Ad Task bonus tokens (har milestone par)</label>
+          <input class="txt" id="adTaskBonusTokens" type="number" min="0">
+        </div>
+        <div style="flex:1">
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div style="flex:1">
+          <label class="f">Do ads ke beech wait (seconds)</label>
+          <input class="txt" id="adRewardCooldownSec" type="number" min="0">
+          <input type="range" class="slider" id="coolRange" min="0" max="120" step="5" value="30" aria-label="Cooldown slider">
+        </div>
+        <div style="flex:1">
+          <label class="f">Har kitne games ke baad beech wala ad</label>
+          <input class="txt" id="adInterstitialEvery" type="number" min="0">
+          <input type="range" class="slider" id="interRange" min="0" max="10" step="1" value="2" aria-label="Interstitial every games slider">
+        </div>
+      </div>
+
+      <button class="btn" id="saveAdsBtn">Save Ads Settings</button>
+      <p class="muted" id="adsMsg"></p>
+
+      <label class="f">Monetag Postback URL (secure mode ke liye dashboard me daalo)</label>
+      <pre class="hint" id="postbackUrl">\u2026</pre>
+      <button class="btn ghost copy-btn" id="copyPostback" type="button">Copy Postback URL</button>
+      <p class="muted" id="postbackState"></p>
+
+      <h2 style="margin-top:16px">\u{1F4CA} Ad Stats</h2>
+      <div class="stat-grid" id="adStats"></div>
+    </div>
+
+    <div class="panel" id="sec-payouts">
+      <h2>Pending Payouts</h2>
+      <div id="payouts"></div>
+    </div>
+
+    <div class="panel" id="sec-ban">
+      <h2>Ban / Unban user</h2>
+      <div class="row2">
+        <input class="txt" id="banId" type="number" placeholder="Telegram user id" />
+        <button class="btn" id="banBtn" style="width:auto">Ban</button>
+        <button class="btn ghost" id="unbanBtn" style="width:auto">Unban</button>
+      </div>
+    </div>
+
+    <div class="panel" id="sec-broadcast">
+      <h2>Broadcast</h2>
+      <textarea class="txt" id="broadcast" rows="3" placeholder="Message to all players"></textarea>
+      <button class="btn" id="sendBroadcast">Send to all</button>
+      <p class="muted" id="broadcastRes"></p>
+    </div>
+  </div>
+
+  <script src="/js/admin.js"></script>
+</body>
+</html>
+`, "/css/styles.css": '/* ============================================================\n   GAME HUB \u2014 Neon Arcade theme\n   Dark gaming look that stays the same in Telegram light/dark mode:\n   animated gradient orbs, glass cards, glow buttons, bouncing icons,\n   confetti, 3D memory cards, podium leaderboard. No external assets.\n   Placed at the end is a prefers-reduced-motion guard.\n   ============================================================ */\n:root {\n  --bg: #070812;\n  --card: rgba(255,255,255,.06);\n  --card-solid: #151830;\n  --text: #f5f6ff;\n  --hint: #9aa3c7;\n  --accent: #8b5cf6;\n  --accent2: #ec4899;\n  --gold: #fbbf24;\n  --ok: #22c55e;\n  --danger: #fb4d6d;\n  --accent-text: #ffffff;\n}\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\nbody {\n  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;\n  background:\n    radial-gradient(700px 400px at 15% -5%, rgba(124,58,237,.28), transparent 60%),\n    radial-gradient(600px 380px at 90% 12%, rgba(236,72,153,.18), transparent 60%),\n    radial-gradient(500px 500px at 50% 110%, rgba(37,99,235,.16), transparent 60%),\n    var(--bg);\n  color: var(--text); padding-bottom: 110px; min-height: 100vh;\n  overflow-x: hidden;\n}\n.hidden { display: none !important; }\n\n/* ---------- Animated background orbs ---------- */\n.bg-orbs { position: fixed; inset: 0; overflow: hidden; z-index: -1; pointer-events: none; }\n.orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; }\n.orb1 { width: 280px; height: 280px; background: #7c3aed; top: -80px; left: -60px; animation: orbFloat 11s ease-in-out infinite; }\n.orb2 { width: 240px; height: 240px; background: #db2777; top: 30%; right: -90px; animation: orbFloat 14s ease-in-out infinite reverse; }\n.orb3 { width: 200px; height: 200px; background: #2563eb; bottom: -70px; left: 25%; animation: orbFloat 17s ease-in-out infinite; }\n@keyframes orbFloat {\n  0%,100% { transform: translate(0,0) scale(1); }\n  50% { transform: translate(30px,40px) scale(1.15); }\n}\n\n/* ---------- Loader ---------- */\n.loader { padding: 70px 20px; text-align: center; color: var(--hint); font-size: 16px; }\n.loader-ico { font-size: 54px; margin-bottom: 12px; animation: loaderBounce 1s ease-in-out infinite; }\n@keyframes loaderBounce {\n  0%,100% { transform: translateY(0) rotate(-4deg); }\n  50% { transform: translateY(-16px) rotate(5deg); }\n}\n\n/* ---------- Header ---------- */\n.header {\n  display: flex; align-items: center; justify-content: space-between; gap: 10px;\n  padding: 12px 14px; position: sticky; top: 0; z-index: 10;\n  background: linear-gradient(120deg, rgba(10,13,30,.94), rgba(19,24,54,.88) 55%, rgba(10,13,30,.94));\n  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);\n  border-bottom: 1.5px solid rgba(139,92,246,.45);\n  box-shadow: 0 10px 26px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12);\n}\n.brand { font-weight: 800; font-size: 19px; letter-spacing: .3px; display: flex; align-items: center; gap: 8px; }\n.brand-ico {\n  width: 40px; height: 40px; border-radius: 12px; font-size: 22px; flex-shrink: 0;\n  display: inline-flex; align-items: center; justify-content: center;\n  background: linear-gradient(140deg, var(--accent), var(--accent2));\n  border: 1.5px solid rgba(255,255,255,.35);\n  box-shadow: 0 0 16px rgba(168,85,247,.65), inset 0 2px 5px rgba(255,255,255,.4), inset 0 -4px 8px rgba(0,0,0,.35);\n  animation: wiggle 2.6s ease-in-out infinite;\n}\n.brand-hub {\n  background: linear-gradient(90deg, #c084fc, #f472b6, #fbbf24);\n  -webkit-background-clip: text; background-clip: text; color: transparent;\n}\n@keyframes wiggle {\n  0%,100% { transform: rotate(0deg) scale(1); }\n  25% { transform: rotate(-8deg) scale(1.12); }\n  75% { transform: rotate(8deg) scale(1.12); }\n}\n.stats { display: flex; gap: 10px; }\n.stat {\n  text-align: center; border-radius: 16px; padding: 7px 12px; min-width: 74px;\n  background: linear-gradient(160deg, rgba(255,255,255,.13), rgba(255,255,255,.04));\n  border: 1.5px solid rgba(251,191,36,.4);\n  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 4px 14px rgba(0,0,0,.35);\n}\n.stat:last-child { border-color: rgba(168,85,247,.5); }\n.stat-val { display: block; font-weight: 800; font-size: 16px; color: var(--gold); }\n.stat-val.weekly { color: #38bdf8; }\n.stat-lbl { font-size: 10px; color: var(--hint); text-transform: uppercase; letter-spacing: .8px; }\n.coin-pop { animation: coinPop .5s ease; }\n@keyframes coinPop {\n  0% { transform: scale(1); }\n  40% { transform: scale(1.45) rotate(4deg); }\n  100% { transform: scale(1); }\n}\n\n/* ---------- Layout / screens ---------- */\n.main { padding: 16px 14px; max-width: 520px; margin: 0 auto; }\n.screen { animation: screenIn .35s cubic-bezier(.2,.9,.3,1.2); }\n@keyframes screenIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }\n\n/* ---------- Hero ---------- */\n.hero {\n  display: flex; align-items: center; gap: 14px; text-align: left;\n  padding: 18px 16px; margin-bottom: 12px;\n  clip-path: polygon(20px 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%, 0 20px);\n  background:\n    linear-gradient(120deg, rgba(251,191,36,.20), rgba(139,92,246,.30) 45%, rgba(236,72,153,.26));\n  background-size: 200% 200%; animation: gradientMove 7s ease infinite;\n  box-shadow: inset 0 0 0 1.5px rgba(251,191,36,.4), inset 0 1px 0 rgba(255,255,255,.18);\n}\n.hero-trophy { font-size: 52px; flex-shrink: 0; animation: trophyBounce 1.6s ease-in-out infinite; filter: drop-shadow(0 6px 14px rgba(251,191,36,.55)); }\n@keyframes gradientMove { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }\n.hero-title { font-size: 22px; font-weight: 900; letter-spacing: .2px; text-shadow: 0 2px 14px rgba(0,0,0,.45); }\n.hero-sub { color: #ffe9b8; font-size: 13px; margin-top: 5px; line-height: 1.45; }\n.hero-sub b { color: var(--gold); }\n\n/* ---------- Cards ---------- */\n.card {\n  background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04));\n  border: 1px solid rgba(255,255,255,.11); border-radius: 20px; padding: 18px; margin-bottom: 14px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.35); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);\n}\n\n/* ---------- Game cards ---------- */\n.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }\n.game-card {\n  --g1: #8b5cf6; --g2: #ec4899;\n  position: relative; overflow: hidden; cursor: pointer; text-align: center;\n  border-radius: 22px; padding: 20px 14px 16px;\n  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));\n  border: 1px solid rgba(255,255,255,.13);\n  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 16px), calc(100% - 16px) 100%, 16px 100%, 0 calc(100% - 16px), 0 16px);\n  box-shadow: 0 12px 28px rgba(0,0,0,.4), inset 0 0 0 1.5px color-mix(in srgb, var(--g1) 55%, transparent), inset 0 1px 0 rgba(255,255,255,.14);\n  animation: fadeUp .5s cubic-bezier(.2,.9,.3,1.15) both;\n  transition: transform .12s ease, box-shadow .12s ease;\n}\n.game-card::before {\n  content: ""; position: absolute; inset: 0 0 auto 0; height: 5px;\n  background: linear-gradient(90deg, var(--g1), var(--g2));\n}\n.game-card::after {\n  content: ""; position: absolute; top: -60%; left: -80%; width: 55%; height: 220%;\n  background: linear-gradient(100deg, transparent, rgba(255,255,255,.16), transparent);\n  transform: rotate(18deg); animation: sheen 3.4s ease-in-out infinite;\n}\n@keyframes sheen { 0%,72% { left: -80%; } 100% { left: 135%; } }\n.game-card:active { transform: scale(.95); box-shadow: 0 4px 14px rgba(0,0,0,.5); }\n.game-quiz { --g1: #8b5cf6; --g2: #6366f1; }\n.game-tap { --g1: #2563eb; --g2: #06b6d4; }\n.game-memory { --g1: #f59e0b; --g2: #fbbf24; }\n.game-ludo { --g1: #ec4899; --g2: #8b5cf6; }\n.game-carrom { --g1: #d97706; --g2: #38bdf8; }\n.game-penalty { --g1: #2563eb; --g2: #22c55e; }\n.game-game2048 { --g1: #f59e0b; --g2: #ef4444; }\n.game-trex { --g1: #22c55e; --g2: #84cc16; }\n.game-aim { --g1: #f43f5e; --g2: #f97316; }\n.game-card .ico { font-size: 44px; display: inline-block; animation: floaty 2.4s ease-in-out infinite; filter: drop-shadow(0 6px 10px rgba(0,0,0,.45)); }\n@keyframes floaty { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-7px) rotate(3deg); } }\n.game-card .name { font-weight: 800; font-size: 16px; margin-top: 8px; }\n.game-card .desc { font-size: 12px; color: var(--hint); margin-top: 4px; min-height: 30px; }\n.play-pill {\n  display: block; margin-top: 12px; padding: 10px 16px;\n  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%);\n  background: linear-gradient(90deg, var(--g1), var(--g2)); color: #fff;\n  font-size: 13px; font-weight: 900; letter-spacing: .6px;\n  box-shadow: 0 6px 18px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.35);\n  text-shadow: 0 1px 4px rgba(0,0,0,.4);\n}\n@keyframes fadeUp { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }\n\n/* ---------- Buttons ---------- */\n.btn {\n  position: relative; overflow: hidden;\n  display: inline-block; width: 100%; margin-top: 10px;\n  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;\n  border: none; border-radius: 16px; padding: 14px 18px; font-size: 15px; font-weight: 800;\n  cursor: pointer; box-shadow: 0 8px 22px rgba(139,92,246,.45);\n  transition: transform .1s ease, box-shadow .1s ease, opacity .15s;\n}\n.btn:active { transform: scale(.96); }\n.btn:disabled { opacity: .45; box-shadow: none; }\n.btn.ghost {\n  background: rgba(255,255,255,.06); border: 1.5px solid var(--accent); color: #c4b5fd;\n  box-shadow: none; backdrop-filter: blur(6px);\n}\n.btn-gold {\n  background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #3a2503;\n  box-shadow: 0 8px 24px rgba(251,191,36,.45); animation: pulseGlow 1.6s ease-in-out infinite;\n}\n@keyframes pulseGlow {\n  0%,100% { box-shadow: 0 8px 22px rgba(251,191,36,.35); transform: scale(1); }\n  50% { box-shadow: 0 8px 34px rgba(251,191,36,.65); transform: scale(1.025); }\n}\n.pulse-glow { animation: pulseGlow 1.6s ease-in-out infinite; }\n\n/* ---------- Tabs ---------- */\n.tabs {\n  display: flex; gap: 6px; padding: 5px; border-radius: 999px; margin-bottom: 14px;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);\n}\n.tab {\n  flex: 1; padding: 10px; border-radius: 999px; border: none; background: transparent;\n  color: var(--hint); font-weight: 700; font-size: 14px; cursor: pointer; transition: all .18s ease;\n}\n.tab.active {\n  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;\n  box-shadow: 0 4px 16px rgba(139,92,246,.5); transform: scale(1.03);\n}\n\n/* ---------- Leaderboard ---------- */\n.board .row {\n  display: flex; align-items: center; gap: 11px; padding: 12px 14px; margin-bottom: 9px;\n  background: linear-gradient(160deg, rgba(255,255,255,.08), rgba(255,255,255,.03));\n  border: 1px solid rgba(255,255,255,.1); border-radius: 18px;\n  animation: rowIn .45s cubic-bezier(.2,.9,.3,1.1) both;\n}\n@keyframes rowIn { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: translateX(0); } }\n.board .row.top1 {\n  background: linear-gradient(120deg, rgba(251,191,36,.30), rgba(245,158,11,.14));\n  border: 1.5px solid rgba(251,191,36,.7); box-shadow: 0 6px 24px rgba(251,191,36,.25);\n}\n.board .row.top2 {\n  background: linear-gradient(120deg, rgba(203,213,225,.26), rgba(148,163,184,.10));\n  border: 1.5px solid rgba(203,213,225,.55);\n}\n.board .row.top3 {\n  background: linear-gradient(120deg, rgba(217,119,6,.28), rgba(180,83,9,.12));\n  border: 1.5px solid rgba(226,164,110,.55);\n}\n.board .rk { width: 36px; font-weight: 900; color: var(--gold); text-align: center; font-size: 17px; flex-shrink: 0; }\n.board .row.top1 .rk { animation: trophyBounce 1.4s ease-in-out infinite; display: inline-block; }\n@keyframes trophyBounce { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.18); } }\n.avatar {\n  --av: 260;\n  width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;\n  display: flex; align-items: center; justify-content: center;\n  font-weight: 900; font-size: 17px; color: #fff;\n  background: linear-gradient(135deg, hsl(var(--av),85%,58%), hsl(calc(var(--av) + 45),85%,44%));\n  border: 2px solid rgba(255,255,255,.35); box-shadow: 0 4px 12px rgba(0,0,0,.4);\n  text-transform: uppercase;\n}\n.board .nm { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.board .nm small { color: var(--hint); display: block; font-size: 12px; font-weight: 400; }\n.board .tk { font-weight: 800; color: var(--gold); white-space: nowrap; }\n.prize-banner {\n  background: linear-gradient(130deg, rgba(251,191,36,.22), rgba(236,72,153,.18), rgba(139,92,246,.22));\n  background-size: 200% 200%; animation: gradientMove 6s ease infinite;\n  border: 1.5px solid rgba(251,191,36,.55); border-radius: 20px; padding: 16px 12px;\n  margin-bottom: 14px; font-size: 13px; line-height: 1.65; text-align: center;\n  box-shadow: 0 8px 26px rgba(251,191,36,.16);\n}\n.prize-amt { color: var(--gold); font-weight: 900; font-size: 14px; white-space: nowrap; }\n\n.join {\n  border: 1.5px solid rgba(251,191,36,.65); text-align: center; font-weight: 700;\n  background: linear-gradient(130deg, rgba(251,191,36,.20), rgba(139,92,246,.16), rgba(255,255,255,.05));\n}\n.join a {\n  display: inline-block; margin-top: 8px; padding: 8px 20px; border-radius: 999px;\n  background: linear-gradient(90deg, #f59e0b, #fbbf24); color: #3a2503;\n  font-weight: 900; text-decoration: none; box-shadow: 0 6px 18px rgba(251,191,36,.4);\n}\n\n/* ---------- Bottom nav (floating glass pill) ---------- */\n.nav {\n  position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));\n  display: flex; padding: 7px; border-radius: 24px; z-index: 10; max-width: 520px; margin: 0 auto;\n  background: linear-gradient(150deg, rgba(24,28,58,.92), rgba(10,12,28,.94));\n  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);\n  clip-path: polygon(22px 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%, 0 22px);\n  border: 1px solid rgba(255,255,255,.14); box-shadow: 0 14px 36px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.14);\n}\n.nav-btn {\n  flex: 1; background: transparent; border: none; color: var(--hint); padding: 8px 4px;\n  font-size: 12px; font-weight: 700; cursor: pointer; border-radius: 17px;\n  display: flex; flex-direction: column; align-items: center; gap: 2px; transition: all .18s ease;\n}\n.nav-btn .nav-ico { font-size: 21px; line-height: 1.2; }\n.nav-btn.active {\n  color: #fff; background: linear-gradient(90deg, var(--accent), var(--accent2));\n  box-shadow: 0 6px 18px rgba(139,92,246,.55);\n}\n.nav-btn.active .nav-ico { animation: navBounce .45s cubic-bezier(.2,.9,.3,1.4); }\n@keyframes navBounce { 0% { transform: scale(.6) translateY(4px); } 60% { transform: scale(1.3) translateY(-3px); } 100% { transform: scale(1); } }\n\n/* ---------- Toast ---------- */\n.toast {\n  position: fixed; bottom: 105px; left: 50%; transform: translateX(-50%);\n  background: rgba(21,24,48,.96); border: 1.5px solid var(--accent); color: var(--text);\n  padding: 13px 20px; border-radius: 999px; z-index: 30; font-weight: 700; font-size: 14px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 0 4px rgba(139,92,246,.15);\n  max-width: 90%; text-align: center; animation: toastIn .3s cubic-bezier(.2,.9,.3,1.3);\n}\n@keyframes toastIn { from { opacity: 0; transform: translate(-50%,16px) scale(.9); } to { opacity: 1; transform: translate(-50%,0) scale(1); } }\n\n/* ---------- Quiz ---------- */\n.q {\n  background: linear-gradient(160deg, rgba(255,255,255,.09), rgba(255,255,255,.04));\n  border: 1px solid rgba(255,255,255,.12); border-radius: 20px; padding: 16px; margin-bottom: 12px;\n  animation: fadeUp .45s cubic-bezier(.2,.9,.3,1.1) both; box-shadow: 0 8px 22px rgba(0,0,0,.3);\n}\n.q .qt { font-weight: 800; font-size: 16px; margin-bottom: 12px; }\n.opt {\n  display: block; padding: 12px 14px; border-radius: 14px; margin-bottom: 9px; cursor: pointer;\n  background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.09);\n  font-weight: 600; transition: transform .1s ease, background .15s, border-color .15s;\n}\n.opt:active { transform: scale(.97); }\n.opt.sel {\n  border-color: var(--gold); color: #fff;\n  background: linear-gradient(90deg, rgba(139,92,246,.55), rgba(236,72,153,.45));\n  box-shadow: 0 4px 16px rgba(139,92,246,.45); animation: optPop .3s cubic-bezier(.2,.9,.3,1.4);\n}\n.opt.sel::after { content: " \u2713"; color: var(--gold); font-weight: 900; }\n@keyframes optPop { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }\n\n/* ---------- Tap Frenzy ---------- */\n.timer { text-align: center; font-size: 46px; font-weight: 900; color: var(--gold); text-shadow: 0 4px 18px rgba(251,191,36,.4); }\n.timer.danger { color: var(--danger); animation: dangerPulse .5s ease-in-out infinite; }\n@keyframes dangerPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.14); } }\n.timebar { height: 12px; border-radius: 999px; background: rgba(255,255,255,.09); overflow: hidden; margin: 8px 10px 4px; border: 1px solid rgba(255,255,255,.1); }\n.timebar > div { height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #fbbf24); transition: width .08s linear; }\n.timebar > div.danger { background: linear-gradient(90deg, #f43f5e, #fb7185); }\n.tapcount { text-align: center; font-size: 26px; font-weight: 800; color: #38bdf8; margin-top: 6px; }\n.tapcount.bump { animation: countBump .22s ease; }\n@keyframes countBump { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }\n.tap-wrap { position: relative; width: 220px; height: 220px; margin: 26px auto; }\n.tap-btn {\n  position: absolute; inset: 6px; border-radius: 50%; border: none; cursor: pointer; z-index: 2;\n  background: radial-gradient(circle at 35% 30%, #f0abfc, #a855f7 45%, #ec4899 100%);\n  color: #fff; font-size: 26px; font-weight: 900; letter-spacing: 1px;\n  box-shadow: 0 16px 40px rgba(236,72,153,.5), inset 0 -8px 20px rgba(0,0,0,.25), inset 0 6px 14px rgba(255,255,255,.35);\n  transition: transform .07s ease; user-select: none; touch-action: manipulation;\n}\n.tap-btn::before {\n  content: ""; position: absolute; inset: -6px; border-radius: 50%;\n  border: 3px solid rgba(240,171,252,.65); animation: ringPulse 1.15s ease-out infinite;\n}\n.tap-btn::after {\n  content: ""; position: absolute; inset: -6px; border-radius: 50%;\n  border: 3px solid rgba(251,191,36,.5); animation: ringPulse 1.15s ease-out .57s infinite;\n}\n@keyframes ringPulse { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }\n.tap-btn:active { transform: scale(.92); }\n.tap-btn:disabled { opacity: .55; filter: grayscale(.5); }\n.tap-btn:disabled::before, .tap-btn:disabled::after { display: none; }\n.tap-ripple {\n  position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; border-radius: 50%;\n  border: 3px solid rgba(250,204,21,.85); pointer-events: none; z-index: 1;\n  transform: translate(-50%,-50%); animation: rippleExpand .5s ease-out forwards;\n}\n@keyframes rippleExpand { from { width: 50px; height: 50px; opacity: 1; } to { width: 220px; height: 220px; opacity: 0; } }\n\n/* ---------- Memory (3D flip cards) ---------- */\n.mem-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; max-width: 360px; margin: 6px auto; }\n.mem-card { aspect-ratio: 1; perspective: 600px; cursor: pointer; user-select: none; animation: fadeUp .4s ease both; }\n.mem-inner { position: relative; width: 100%; height: 100%; transition: transform .45s cubic-bezier(.3,.7,.3,1.2); transform-style: preserve-3d; }\n.mem-card.flip .mem-inner { transform: rotateY(180deg); }\n.mem-face {\n  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;\n  border-radius: 14px; backface-visibility: hidden; -webkit-backface-visibility: hidden;\n  font-size: 27px; box-shadow: 0 6px 16px rgba(0,0,0,.35);\n}\n.mem-front {\n  background: linear-gradient(150deg, #06b6d4, #8b5cf6); color: rgba(255,255,255,.92);\n  border: 1.5px solid rgba(255,255,255,.3); animation: frontGlow 2.2s ease-in-out infinite;\n}\n@keyframes frontGlow { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }\n.mem-back {\n  background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(255,255,255,.06));\n  border: 1.5px solid rgba(255,255,255,.22); transform: rotateY(180deg);\n}\n.mem-card.done { animation: matchPop .5s ease forwards; pointer-events: none; }\n@keyframes matchPop {\n  0% { transform: scale(1); opacity: 1; }\n  45% { transform: scale(1.18) rotate(3deg); opacity: 1; }\n  100% { transform: scale(.4) rotate(10deg); opacity: 0; }\n}\n.mem-hud {\n  text-align: center; font-weight: 800; font-size: 15px; color: #67e8f9;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);\n  border-radius: 999px; padding: 8px 14px; margin-bottom: 12px; animation: fadeUp .4s ease both;\n}\n\n/* ---------- Result + confetti ---------- */\n.result {\n  position: relative; overflow: hidden; text-align: center; margin-top: 12px;\n  background: linear-gradient(160deg, rgba(255,255,255,.11), rgba(255,255,255,.04));\n  border: 1.5px solid rgba(34,197,94,.45); border-radius: 24px; padding: 26px 18px 20px;\n  box-shadow: 0 14px 38px rgba(0,0,0,.45); animation: resultIn .45s cubic-bezier(.2,.9,.3,1.25) both;\n}\n@keyframes resultIn { from { opacity: 0; transform: scale(.85) translateY(18px); } to { opacity: 1; transform: scale(1) translateY(0); } }\n.result-ico { font-size: 52px; display: inline-block; animation: trophyBounce 1.3s ease-in-out infinite; filter: drop-shadow(0 8px 16px rgba(251,191,36,.45)); }\n.result .big { font-size: 34px; font-weight: 900; color: var(--gold); margin-top: 4px; text-shadow: 0 4px 18px rgba(251,191,36,.35); }\n.result .score-line { color: var(--hint); font-size: 14px; font-weight: 700; }\n.confetti-box { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }\n.confetti-piece {\n  position: absolute; top: 34%; width: 9px; height: 14px; border-radius: 3px; opacity: 0;\n  animation: confettiFall 1.35s ease-out forwards;\n}\n@keyframes confettiFall {\n  0% { opacity: 1; transform: translate(0,0) rotate(0deg) scale(1); }\n  100% { opacity: 0; transform: translate(var(--dx,0px), 230px) rotate(var(--rot,180deg)) scale(.7); }\n}\n.back { margin-top: 14px; }\ninput.txt {\n  width: 100%; padding: 13px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,.18);\n  background: rgba(255,255,255,.06); color: var(--text); margin-top: 8px; font-size: 13px;\n}\n\n/* ---------- Profile ---------- */\n.profile-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }\n.avatar-lg {\n  --av: 280;\n  width: 62px; height: 62px; border-radius: 50%; flex-shrink: 0;\n  display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 900; color: #fff;\n  background: linear-gradient(135deg, hsl(var(--av),85%,58%), hsl(calc(var(--av) + 45),85%,44%));\n  border: 2.5px solid rgba(255,255,255,.4); box-shadow: 0 8px 22px rgba(0,0,0,.45); text-transform: uppercase;\n}\n.profile-name { font-size: 19px; font-weight: 900; }\n.profile-uname { color: var(--hint); font-size: 13px; }\n.stat-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }\n.tile {\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.11); border-radius: 16px;\n  padding: 12px; text-align: center; animation: fadeUp .4s ease both;\n}\n.tile .tv { font-size: 20px; font-weight: 900; color: var(--gold); display: block; }\n.tile .tl { font-size: 11px; color: var(--hint); text-transform: uppercase; letter-spacing: .6px; }\n.chip {\n  display: inline-block; margin: 2px 2px 2px 0; padding: 4px 10px; border-radius: 999px;\n  background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.4);\n  color: var(--gold); font-size: 12px; font-weight: 800;\n}\n\n/* ---------- Ads ---------- */\n.ad-reward {\n  border: 1.5px solid rgba(139,92,246,.65); text-align: center; position: relative; overflow: hidden;\n  background: linear-gradient(150deg, rgba(139,92,246,.22), rgba(236,72,153,.14), rgba(255,255,255,.05));\n}\n.ad-reward::after {\n  content: ""; position: absolute; top: -60%; left: -80%; width: 50%; height: 220%;\n  background: linear-gradient(100deg, transparent, rgba(255,255,255,.13), transparent);\n  transform: rotate(18deg); animation: sheen 4.2s ease-in-out infinite;\n}\n.ad-title { font-weight: 900; font-size: 17px; margin-bottom: 6px; }\n.ad-sub { color: #cfd3ee; font-size: 13px; margin: 0; line-height: 1.5; position: relative; z-index: 1; }\n.ad-slot { margin: 14px 0; text-align: center; }\n.ad-label {\n  font-size: 10px; letter-spacing: 1.8px; color: var(--hint);\n  text-transform: uppercase; margin-bottom: 5px;\n}\n.ad-slot .ad-content { display: flex; justify-content: center; }\n.house-ad {\n  background: linear-gradient(150deg, rgba(255,255,255,.08), rgba(255,255,255,.03));\n  border: 1.5px dashed var(--accent); border-radius: 16px; padding: 16px; width: 100%;\n}\n.ad-task-bar { height: 12px; background: rgba(255,255,255,.09); border-radius: 999px; margin: 12px 0; overflow: hidden; border: 1px solid rgba(255,255,255,.12); }\n.ad-task-bar > div {\n  height: 100%; width: 0%; border-radius: 999px; transition: width .45s cubic-bezier(.2,.9,.3,1.1);\n  background: linear-gradient(90deg, #22c55e, #fbbf24, #ec4899);\n  background-size: 200% 100%; animation: taskShimmer 1.8s linear infinite;\n}\n@keyframes taskShimmer { from { background-position: 0% 0; } to { background-position: 200% 0; } }\n#claimAdTaskBtn:disabled { opacity: .5; }\n.result .btn { margin-top: 10px; }\n\n\n/* ---------- Quick action tiles (useful shortcuts, sab players ke liye) ---------- */\n.quick-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 14px; }\n.quick-tile {\n  border: 1.5px solid rgba(255,255,255,.13); border-radius: 16px; padding: 11px 4px 9px;\n  background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));\n  color: var(--text); font: inherit; cursor: pointer; text-align: center;\n  transition: transform .1s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 6px 16px rgba(0,0,0,.3);\n}\n.quick-tile:active { transform: scale(.93); }\n.quick-tile .quick-ico { font-size: 23px; display: block; animation: floaty 2.6s ease-in-out infinite; }\n.quick-tile:nth-child(2) .quick-ico { animation-delay: .4s; }\n.quick-tile:nth-child(3) .quick-ico { animation-delay: .8s; }\n.quick-tile:nth-child(4) .quick-ico { animation-delay: 1.2s; }\n.quick-lbl { font-size: 10.5px; font-weight: 800; display: block; margin-top: 4px; }\n\n/* ---------- Ludo Sprint ---------- */\n.ludo-board {\n  position: relative; aspect-ratio: 1; max-width: 340px; margin: 12px auto;\n  border-radius: 18px; overflow: hidden;\n  background: linear-gradient(160deg, #161c3d, #0a0d20);\n  border: 1.5px solid rgba(255,255,255,.16);\n  box-shadow: inset 0 0 0 2px rgba(139,92,246,.25), 0 12px 30px rgba(0,0,0,.45);\n}\n.ludo-cells { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(6,1fr); grid-template-rows: repeat(6,1fr); }\n.ludo-cell {\n  border: 1px solid rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center;\n  font-size: 9px; color: var(--hint); font-weight: 800;\n}\n.ludo-cell.alt { background: rgba(255,255,255,.045); }\n.ludo-cell.start { background: rgba(34,197,94,.20); color: #86efac; }\n.ludo-cell.finish { background: rgba(251,191,36,.28); color: var(--gold); font-size: 15px; }\n.ludo-pawn {\n  position: absolute; width: 27px; height: 27px; border-radius: 50%; z-index: 3;\n  display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff;\n  border: 2px solid rgba(255,255,255,.8); box-shadow: 0 4px 12px rgba(0,0,0,.55);\n  transform: translate(-50%,-50%); transition: left .3s ease, top .3s ease;\n}\n.ludo-pawn.me { background: radial-gradient(circle at 35% 30%, #f0abfc, #d946ef 55%, #9333ea); }\n.ludo-pawn.cpu { background: radial-gradient(circle at 35% 30%, #7dd3fc, #2563eb 55%, #1d4ed8); }\n.ludo-hud { text-align: center; }\n.ludo-dice { font-size: 56px; display: inline-block; filter: drop-shadow(0 8px 16px rgba(0,0,0,.5)); }\n.ludo-dice.rolling { animation: diceShake .12s linear infinite; }\n@keyframes diceShake { 0% { transform: rotate(-10deg) scale(1.1); } 50% { transform: rotate(9deg) scale(.93); } 100% { transform: rotate(-6deg) scale(1.12); } }\n.ludo-msg { text-align: center; font-weight: 800; font-size: 15px; min-height: 22px; margin-top: 4px; }\n\n/* ---------- Carrom Board ---------- */\n.carrom-hud {\n  text-align: center; font-weight: 800; font-size: 14px; color: #fcd9a8;\n  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.13);\n  border-radius: 999px; padding: 8px 14px; margin-bottom: 12px;\n}\n.carrom-board {\n  position: relative; aspect-ratio: 1; max-width: 350px; margin: 10px auto;\n  border-radius: 16px; overflow: hidden; touch-action: none; user-select: none;\n  background: radial-gradient(circle at 50% 50%, #3a2417 0%, #21150d 58%, #120b06 100%);\n  border: 4px solid #9a6530;\n  box-shadow: inset 0 0 40px rgba(0,0,0,.75), 0 14px 34px rgba(0,0,0,.5);\n}\n.carrom-board::before {\n  content: ""; position: absolute; inset: 9%; border: 2px solid rgba(251,191,36,.35); border-radius: 8px; pointer-events: none;\n}\n.carrom-pocket {\n  position: absolute; width: 11.5%; aspect-ratio: 1; border-radius: 50%; z-index: 1;\n  transform: translate(-50%,-50%);\n  background: radial-gradient(circle, #000 52%, #2c1c0e 78%, #c9974f 100%);\n  border: 2px solid #c9974f; box-shadow: inset 0 3px 8px rgba(0,0,0,.9);\n}\n.carrom-center {\n  position: absolute; left: 50%; top: 50%; width: 23%; aspect-ratio: 1; border-radius: 50%;\n  transform: translate(-50%,-50%); border: 2.5px solid rgba(251,191,36,.8);\n  background: radial-gradient(circle, rgba(251,191,36,.22), transparent 70%);\n  box-shadow: inset 0 0 14px rgba(251,191,36,.35);\n}\n.carrom-base {\n  position: absolute; left: 16%; right: 16%; top: 84%; height: 3px; border-radius: 99px;\n  background: rgba(251,191,36,.7); box-shadow: 0 0 8px rgba(251,191,36,.6);\n}\n.carrom-coin {\n  position: absolute; width: 7.6%; aspect-ratio: 1; border-radius: 50%; z-index: 2;\n  transform: translate(-50%,-50%);\n  box-shadow: 0 3px 8px rgba(0,0,0,.65), inset -2px -3px 6px rgba(0,0,0,.35), inset 2px 3px 5px rgba(255,255,255,.55);\n}\n.carrom-coin.white { background: radial-gradient(circle at 35% 30%, #fffdf4, #f3e3bb 58%, #cbb27e); border: 1.5px solid #a98d55; }\n.carrom-coin.black { background: radial-gradient(circle at 35% 30%, #6b7280, #23263a 60%, #0b0d18); border: 1.5px solid #4b5169; }\n.carrom-coin.queen { background: radial-gradient(circle at 35% 30%, #fecdd3, #f43f5e 58%, #9f1239); border: 1.5px solid #fbbf24; }\n.carrom-striker {\n  position: absolute; width: 9.5%; aspect-ratio: 1; border-radius: 50%; z-index: 4;\n  transform: translate(-50%,-50%); cursor: grab;\n  background: radial-gradient(circle at 35% 30%, #ffffff, #fbbf24 52%, #b45309);\n  border: 2px solid #fde68a;\n  box-shadow: 0 5px 14px rgba(0,0,0,.7), inset -2px -4px 8px rgba(0,0,0,.3), inset 2px 3px 6px rgba(255,255,255,.7);\n}\n.carrom-aim {\n  position: absolute; height: 5px; border-radius: 99px; z-index: 3; display: none; pointer-events: none;\n  background: linear-gradient(90deg, rgba(251,191,36,.95), rgba(251,191,36,0));\n  transform-origin: left center; box-shadow: 0 0 10px rgba(251,191,36,.7);\n}\n.carrom-tip { text-align: center; color: var(--hint); font-size: 12.5px; font-weight: 700; margin-top: 2px; }\n\n/* ---------- Penalty Shootout ---------- */\n.penalty-area { position: relative; max-width: 380px; margin: 10px auto; }\n.penalty-goal {\n  position: relative; aspect-ratio: 16/10; border: 4px solid #e8ecf5; border-radius: 10px; overflow: hidden;\n  background:\n    repeating-linear-gradient(0deg, rgba(255,255,255,.09) 0 2px, transparent 2px 14px),\n    repeating-linear-gradient(90deg, rgba(255,255,255,.09) 0 2px, transparent 2px 14px),\n    linear-gradient(180deg, #177245, #052e16);\n  box-shadow: inset 0 0 34px rgba(0,0,0,.55), 0 12px 30px rgba(0,0,0,.45);\n}\n.pen-zones { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3,1fr); grid-template-rows: repeat(2,1fr); }\n.pen-zone { border: 1px dashed rgba(255,255,255,.22); }\n.pen-zone.aim { background: rgba(251,191,36,.32); box-shadow: inset 0 0 0 3px var(--gold); }\n.pen-zone.goal { background: rgba(34,197,94,.5); }\n.pen-zone.miss { background: rgba(244,63,94,.45); }\n.pen-keeper {\n  position: absolute; font-size: 42px; z-index: 3; pointer-events: none;\n  transform: translate(-50%,-50%); transition: left .35s ease, top .35s ease;\n  filter: drop-shadow(0 6px 10px rgba(0,0,0,.65));\n}\n.pen-ball {\n  position: absolute; font-size: 32px; z-index: 4; pointer-events: none;\n  transform: translate(-50%,-50%); transition: left .28s ease, top .28s ease;\n  filter: drop-shadow(0 4px 8px rgba(0,0,0,.55));\n}\n.pen-msg { text-align: center; font-weight: 800; font-size: 15px; min-height: 22px; margin-top: 8px; }\n\n/* ---------- Reduced motion ---------- */\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }\n}\n\n/* Target Rush (aim) game */\n.aim-hud { display: flex; justify-content: space-between; font-size: 15px; margin: 10px 2px; }\n.aim-bar-wrap { height: 8px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; margin-bottom: 10px; }\n.aim-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f43f5e, #f59e0b); transition: width .1s linear; }\n.aim-arena { position: relative; height: 320px; border-radius: 18px; background: radial-gradient(120% 120% at 50% 0%, #2b2140 0%, #171224 60%); border: 1px solid rgba(255,255,255,.12); overflow: hidden; touch-action: none; }\n.aim-target { position: absolute; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fb7185, #e11d48 60%, #9f1239); display: flex; align-items: center; justify-content: center; font-size: 24px; cursor: pointer; user-select: none; -webkit-user-select: none; animation: aimIn .18s ease-out; box-shadow: 0 6px 16px rgba(0,0,0,.4); }\n.aim-target.pop { transform: scale(1.5); opacity: 0; transition: .12s; }\n@keyframes aimIn { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }\n', "/js/app.js": `/* ============================================================
    Game Hub Mini App - frontend logic
    ============================================================ */
 const state = {
@@ -25955,6 +26677,8 @@ async function loadStats() {
   const r = await api('/dashboard');
   if (!r.ok) return;
   const d = r.data;
+  const hr = $('heroRewarded'); if (hr && d.ads) hr.textContent = d.ads.rewardedToday;
+  const hs = $('heroSub'); if (hs && d.ads) hs.textContent = \`Live \\u2022 \${d.ads.impressionsToday} ad impressions aaj \\u2022 Monetag + Adsgram\`;
   $('stats').innerHTML = \`
     <div class="stat-box"><b>\${d.users}</b>Players</div>
     <div class="stat-box"><b>\${d.plays}</b>Total plays</div>
@@ -25989,11 +26713,17 @@ async function loadAds() {
   $('monetagFormat').value = c.monetagFormat === 'pop' ? 'pop' : 'end';
   $('gigapubProjectId').value = c.gigapubProjectId || '';
   $('adsgramBlockId').value = c.adsgramBlockId || '';
+  const setSt = (id, on) => { const e = $(id); if (e) { e.textContent = on ? 'ON' : 'OFF'; e.classList.toggle('off', !on); } };
+  setSt('stMonetag', !!c.enabled && !!c.monetagZoneId);
+  setSt('stAdsgram', !!c.enabled && !!c.adsgramBlockId);
+  setSt('stPopup', !!c.enabled && c.monetagFormat === 'pop');
   $('adBannerHtml').value = c.bannerHtml || '';
   $('adRewardTokens').value = c.rewardTokens;
   $('adRewardMaxPerDay').value = c.rewardMaxPerDay;
   $('adRewardCooldownSec').value = c.rewardCooldownSec;
   $('adInterstitialEvery').value = c.interstitialEveryPlays;
+  const cr = $('coolRange'); if (cr) cr.value = c.rewardCooldownSec;
+  const ir = $('interRange'); if (ir) ir.value = c.interstitialEveryPlays;
   $('adDoubleMaxTokens').value = c.doubleMaxTokens ?? 30;
   $('adTaskGoal').value = c.taskGoal ?? 3;
   $('adTaskBonusTokens').value = c.taskBonusTokens ?? 20;
@@ -26084,16 +26814,25 @@ $('setPrize').onclick = async () => {
   else toast('Error setting prize');
 };
 $('settle').onclick = async () => {
+  if (!confirm('Weekly settlement run karne se Top 10 payouts ban jayenge. Pakka run karna hai?')) return;
   const r = await api('/settle-week', { method: 'POST' });
   toast(JSON.stringify(r.data));
   loadAll();
 };
-$('banBtn').onclick = async () => { const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: true } }); toast(r.ok ? 'Banned' : 'Error'); loadStats(); };
-$('unbanBtn').onclick = async () => { const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: false } }); toast(r.ok ? 'Unbanned' : 'Error'); loadStats(); };
+$('banBtn').onclick = async () => { if (!confirm('Is user ko BAN karna hai?')) return; const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: true } }); toast(r.ok ? 'Banned' : 'Error'); loadStats(); };
+$('unbanBtn').onclick = async () => { if (!confirm('Is user ko UNBAN karna hai?')) return; const r = await api('/ban', { method: 'POST', body: { tgId: Number($('banId').value), banned: false } }); toast(r.ok ? 'Unbanned' : 'Error'); loadStats(); };
 $('sendBroadcast').onclick = async () => {
+  if (!confirm('Ye message sab players ko jayega. Pakka bhejna hai?')) return;
   const r = await api('/broadcast', { method: 'POST', body: { text: $('broadcast').value } });
   if (r.ok) toast(\`Sent: \${r.data.sent}, failed: \${r.data.failed}\`);
 };
+
+const coolRange = $('coolRange'), coolNum = $('adRewardCooldownSec');
+if (coolRange && coolNum) { coolRange.addEventListener('input', () => { coolNum.value = coolRange.value; }); coolNum.addEventListener('input', () => { coolRange.value = coolNum.value; }); }
+const interRange = $('interRange'), interNum = $('adInterstitialEvery');
+if (interRange && interNum) { interRange.addEventListener('input', () => { interNum.value = interRange.value; }); interNum.addEventListener('input', () => { interRange.value = interNum.value; }); }
+const copyBtn = $('copyPostback');
+if (copyBtn) copyBtn.addEventListener('click', async () => { try { await navigator.clipboard.writeText($('postbackUrl').textContent); const o = copyBtn.textContent; copyBtn.textContent = 'Copied \\u2713'; setTimeout(() => { copyBtn.textContent = o; }, 1600); } catch (e) {} });
 
 // If a token is already stored, try to load the dashboard directly.
 if (TOKEN) { api('/dashboard').then((r) => { if (r.ok) { loadAll(); show(true); } else { TOKEN = ''; localStorage.removeItem('gh_admin_token'); } }); }
